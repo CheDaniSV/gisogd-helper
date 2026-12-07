@@ -119,18 +119,35 @@ test('follow-up sends bounded history only from the active chat without authoriz
  expect(JSON.parse(String(last?.[1]?.body)).history).toEqual([]);
 });
 
-test('screenshot is sent with question but never stored in localStorage',async()=>{
- render(<App/>);
+test('sent screenshots can be reopened in the current tab without storing image data',async()=>{
+ const view=render(<App/>);
  const file=new File(['image bytes'],'screen.png',{type:'image/png'});
  fireEvent.change(screen.getByLabelText('Скриншот'),{target:{files:[file]}});
- await screen.findByAltText('Прикреплённый скриншот');
+ expect(screen.getByRole('status',{name:'Загружаем скриншот'})).toBeTruthy();
+ const preview=await screen.findByAltText('Прикреплённый скриншот');
+ expect(preview.parentElement?.querySelector('.image-placeholder')).toBeTruthy();
+ fireEvent.load(preview);
+ expect(preview.parentElement?.querySelector('.image-placeholder')).toBeNull();
  fireEvent.change(screen.getByRole('textbox',{name:'Вопрос по документации'}),{target:{value:'Что за ошибка?'}});
  fireEvent.click(screen.getByRole('button',{name:'Отправить вопрос'}));
  await screen.findByText(/В текущем индексе ничего/);
  const call=vi.mocked(fetch).mock.calls.find(c=>c[0]==='/api/chat/stream');
  expect(JSON.parse(String(call?.[1]?.body)).image).toMatch(/^data:image\/png;base64,/);
  expect(localStorage.getItem('gisogd-chats')).not.toContain('base64');
- expect(screen.queryByAltText('Прикреплённый скриншот')).toBeNull();
+ expect(screen.queryByRole('button',{name:'Убрать скриншот'})).toBeNull();
+ const thumbnail=screen.getByRole('button',{name:'Открыть скриншот'});
+ expect(thumbnail.getAttribute('title')).toBe('screen.png');
+ expect(screen.queryByText('screen.png')).toBeNull();
+ fireEvent.click(thumbnail);
+ expect(screen.getByRole('dialog',{name:'Просмотр скриншота'})).toBeTruthy();
+ expect(screen.getByAltText('Скриншот в полном размере').getAttribute('src')).toBe(JSON.parse(String(call?.[1]?.body)).image);
+ fireEvent.click(screen.getByRole('button',{name:'Закрыть скриншот'}));
+ expect(screen.queryByRole('dialog',{name:'Просмотр скриншота'})).toBeNull();
+ view.unmount();
+ render(<App/>);
+ fireEvent.click(screen.getByRole('button',{name:'Что за ошибка?'}));
+ expect(screen.getByText('Скриншот недоступен после перезагрузки')).toBeTruthy();
+ expect(screen.queryByRole('button',{name:'Открыть скриншот'})).toBeNull();
 });
 
 test('pasting an image attaches it while text paste keeps its default behavior',async()=>{
@@ -364,6 +381,10 @@ test('Markdown renders inline and block images, links, tables and plain answers 
  expect(screen.getAllByRole('img')).toHaveLength(2);
  expect(screen.getByRole('table')).toBeTruthy();
  expect(screen.getByText('Просто ответ без источников.')).toBeTruthy();
+ const image=screen.getByRole('img',{name:'Экран'});
+ expect(image.parentElement?.getAttribute('data-image-state')).toBe('loading');
+ fireEvent.error(image);
+ expect(image.parentElement?.getAttribute('data-image-state')).toBe('failed');
 });
 
 test('Markdown does not execute HTML or javascript URLs',()=>{
