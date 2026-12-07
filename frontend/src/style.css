@@ -187,12 +187,17 @@ main { --welcome-fade: 200ms ease; }
 .chat-stage > .conversation { grid-area: 1 / 1; }
 .chat-scroll { scrollbar-gutter: stable both-edges; }
 
+html, body { background-color: var(--bg); }
+
 .composer textarea {
  min-height: 2lh;
  max-height: 4lh;
  padding: 0 2px;
  overflow-y: auto;
  scrollbar-width: thin;
+}
+@media (pointer: coarse), (max-width: 760px) {
+ .composer textarea { font-size: 16px; }
 }
 .composer textarea[data-fade-top],
 .composer textarea[data-fade-bottom] {

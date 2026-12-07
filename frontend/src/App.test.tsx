@@ -16,41 +16,82 @@ beforeEach(()=>{
 afterEach(()=>{cleanup();vi.unstubAllGlobals()});
 test('the empty question field types a new hint every 30 seconds',async()=>{
  vi.useFakeTimers();
+ const random=vi.spyOn(Math,'random').mockReturnValue(0.999);
  try{
   render(<App/>);
   const field=screen.getByRole<HTMLTextAreaElement>('textbox',{name:'Вопрос по документации'});
   const advance=async (ms:number)=>act(async()=>{vi.advanceTimersByTime(ms)});
-  expect(field.placeholder).toBe('К');
+  expect(field.placeholder).toBe('Г');
   await advance(1000);
-  expect(field.placeholder).toBe('Как загрузить координаты объекта из CSV?');
+  expect(field.placeholder).toBe('Где посмотреть историю согласования?');
   await advance(28999);
-  expect(field.placeholder).toBe('Как загрузить координаты объекта из CSV?');
+  expect(field.placeholder).toBe('Где посмотреть историю согласования?');
   await advance(1);
   expect(field.placeholder).toBe('К');
   await advance(1000);
-  expect(field.placeholder).toBe('Как найти объект на карте?');
+  expect(field.placeholder).toBe('Как отправить документ на согласование?');
   expect(field.value).toBe('');
   fireEvent.change(field,{target:{value:'Мой вопрос'}});
   await advance(30000);
   expect(field.value).toBe('Мой вопрос');
-  expect(field.placeholder).toBe('Как найти объект на карте?');
+  expect(field.placeholder).toBe('Как отправить документ на согласование?');
+  fireEvent.change(field,{target:{value:''}});
+  await advance(1000);
+  expect(field.placeholder).toBe('Как запросить выписку из ЕГРН?');
  }finally{
+  random.mockRestore();
   vi.useRealTimers();
  }
 });
 
-test('question hints appear in full with reduced motion',async()=>{
+test('full hints appear with reduced motion and a new cycle avoids immediate repeats',async()=>{
  window.matchMedia=(query)=>({matches:query==='(prefers-reduced-motion: reduce)'} as MediaQueryList);
- render(<App/>);
- expect(screen.getByRole<HTMLTextAreaElement>('textbox',{name:'Вопрос по документации'}).placeholder)
-  .toBe('Как загрузить координаты объекта из CSV?');
- await waitFor(()=>expect(fetch).toHaveBeenCalled());
+ vi.useFakeTimers();
+ const random=vi.spyOn(Math,'random').mockReturnValue(0);
+ try{
+  render(<App/>);
+  const field=screen.getByRole<HTMLTextAreaElement>('textbox',{name:'Вопрос по документации'});
+  const hints:string[]=[];
+  for(let i=0;i<34;i++){
+   expect(field.placeholder).toMatch(/\?$/);
+   hints.push(field.placeholder);
+   if(i===33)random.mockReturnValue(0.999);
+   await act(async()=>{vi.advanceTimersByTime(30000)});
+  }
+  expect(new Set(hints).size).toBe(34);
+  expect(field.placeholder).not.toBe(hints.at(-1));
+ }finally{
+  random.mockRestore();
+  vi.useRealTimers();
+ }
 });
 
 test('theme toggle persists and no search is sent on startup',async()=>{
  render(<App/>);fireEvent.click(screen.getByRole('switch',{name:'Тёмная тема'}));
  expect(document.documentElement.dataset.theme).toBe('dark');expect(localStorage.getItem('gisogd-theme')).toBe('dark');
  await waitFor(()=>expect(fetch).toHaveBeenCalledTimes(1));
+});
+
+test('switching themes updates the browser color from the page background',async()=>{
+ const color=document.createElement('meta');
+ color.name='theme-color';
+ const colors=document.createElement('style');
+ colors.textContent=':root{--bg:#ffffff}:root[data-theme=dark]{--bg:#14191f}';
+ document.head.append(color,colors);
+ try{
+  localStorage.setItem('gisogd-theme','dark');
+  render(<App/>);
+  expect(color.content).toBe('#14191f');
+  const toggle=screen.getByRole('switch',{name:'Тёмная тема'});
+  fireEvent.click(toggle);
+  expect(color.content).toBe('#ffffff');
+  fireEvent.click(toggle);
+  expect(color.content).toBe('#14191f');
+  await waitFor(()=>expect(fetch).toHaveBeenCalled());
+ }finally{
+  color.remove();
+  colors.remove();
+ }
 });
 test('chat displays answer with sources and stores history',async()=>{
  vi.mocked(fetch).mockImplementation((url)=>response(String(url).includes('/chat')?{answer:'Выберите CSV для импорта.',paragraphs:[{text:'Выберите CSV для импорта.',citations:[{source_id:1,quote:'Проверяемый фрагмент'}]}],supported:true,sources:[{id:1,...{title:'Инструкция',heading:'CSV',body:'Проверяемый фрагмент',source_url:'https://help.gemsdev.ru/user/test.html#csv',images:[]}}]}:{status:'ok'}));

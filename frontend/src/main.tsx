@@ -209,6 +209,36 @@ const questionExamples = [
  'Как найти объект на карте?',
  'Как добавить слой на карту?',
  'Как выгрузить данные в SHP?',
+ 'Как найти участок по кадастровому номеру?',
+ 'Как перейти к точке по координатам?',
+ 'Как сменить подложку карты?',
+ 'Как скрыть слой на карте?',
+ 'Как изменить порядок слоёв?',
+ 'Как нарисовать объект на карте?',
+ 'Как изменить границы объекта?',
+ 'Как распечатать фрагмент карты?',
+ 'Как посмотреть состояние территории на дату?',
+ 'Как отфильтровать записи в таблице?',
+ 'Как найти документ по номеру?',
+ 'Как скачать документ с карты?',
+ 'Как прикрепить файл к карточке объекта?',
+ 'Как восстановить объект из корзины?',
+ 'Как разместить документ в ГИСОГД?',
+ 'Как изменить размещённый документ?',
+ 'Как отменить действие документа?',
+ 'Как загрузить геометрию из SHP?',
+ 'Как выгрузить слой в SHP?',
+ 'Как выгрузить таблицу в Excel?',
+ 'Где найти заявления с Госуслуг?',
+ 'Как зарегистрировать входящее письмо?',
+ 'Как подготовить отказ по заявлению?',
+ 'Как оформить ГПЗУ?',
+ 'Как внести в реестр разрешение на строительство?',
+ 'Как внести в реестр разрешение на ввод?',
+ 'Как перевести запись реестра в архив?',
+ 'Как запросить выписку из ЕГРН?',
+ 'Как отправить документ на согласование?',
+ 'Где посмотреть историю согласования?',
 ];
 
 function updateQuestionOverflow(field:HTMLTextAreaElement){
@@ -227,7 +257,8 @@ function resizeQuestionInput(field:HTMLTextAreaElement){
 }
 
 function QuestionInput({ref,value,...props}:React.ComponentPropsWithoutRef<'textarea'> & {ref:React.RefObject<HTMLTextAreaElement|null>}){
- const [placeholder,setPlaceholder]=useState(questionExamples[0]);
+ const [placeholder,setPlaceholder]=useState('');
+ const hintCycle=useRef({remaining:questionExamples,previous:''});
  const isEmpty=value==='';
 
  useLayoutEffect(()=>{
@@ -253,12 +284,15 @@ function QuestionInput({ref,value,...props}:React.ComponentPropsWithoutRef<'text
   if(!isEmpty)return;
 
   const reducedMotion=matchMedia('(prefers-reduced-motion: reduce)');
-  let exampleIndex=0;
   let typingTimer:number|undefined;
 
   function showExample(){
    window.clearInterval(typingTimer);
-   const example=questionExamples[exampleIndex];
+   const {remaining,previous}=hintCycle.current;
+   const pool=remaining.length?remaining:questionExamples;
+   const choices=pool.filter(example=>example!==previous);
+   const example=choices[Math.floor(Math.random()*choices.length)];
+   hintCycle.current={remaining:pool.filter(hint=>hint!==example),previous:example};
    if(reducedMotion.matches){
     setPlaceholder(example);
     return;
@@ -273,10 +307,7 @@ function QuestionInput({ref,value,...props}:React.ComponentPropsWithoutRef<'text
   }
 
   showExample();
-  const rotationTimer=window.setInterval(()=>{
-   exampleIndex=(exampleIndex+1)%questionExamples.length;
-   showExample();
-  },30000);
+  const rotationTimer=window.setInterval(showExample,30000);
 
   return ()=>{
    window.clearInterval(typingTimer);
@@ -310,7 +341,14 @@ export function App(){
  const chat=chats.find(c=>c.id===active); const hasMessages=!!chat?.messages.length;
  useEffect(()=>{try{localStorage.setItem('gisogd-effort',effort)}catch{}},[effort]);
  useEffect(()=>{try{localStorage.setItem('gisogd-sidebar-collapsed',String(collapsed))}catch{}},[collapsed]);
- useEffect(()=>{document.documentElement.dataset.theme=theme;try{localStorage.setItem('gisogd-theme',theme)}catch{}},[theme]);
+ useLayoutEffect(()=>{
+  const page=document.documentElement;
+  page.dataset.theme=theme;
+  const pageColor=getComputedStyle(page).getPropertyValue('--bg').trim();
+  const themeColor=document.querySelector<HTMLMetaElement>('meta[name="theme-color"]');
+  if(themeColor&&pageColor)themeColor.content=pageColor;
+  try{localStorage.setItem('gisogd-theme',theme)}catch{}
+ },[theme]);
  useEffect(()=>{
   if(busy)return;
   const history=chats.slice(0,40).map(chat=>({...chat,messages:chat.messages.map(({attachments,...message})=>message)}));
