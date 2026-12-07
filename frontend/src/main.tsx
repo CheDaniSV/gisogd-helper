@@ -1,4 +1,4 @@
-import React, {useEffect, useRef, useState} from 'react';
+import React, {useEffect, useLayoutEffect, useRef, useState} from 'react';
 import {createRoot} from 'react-dom/client';
 import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
@@ -121,15 +121,19 @@ export function App(){
  const [adminSession,setAdminSession]=useState('');const adminEpoch=useRef(0);
  const [online,setOnline]=useState<boolean|null>(null),[storageError,setStorageError]=useState(false);
  const [token,setToken]=useState(''),[status,setStatus]=useState<Status|null>(null),[adminError,setAdminError]=useState(''),[adminBusy,setAdminBusy]=useState(false);
- const followBottom=useRef(true),skipFinalScroll=useRef(false);
- const end=useRef<HTMLDivElement>(null), input=useRef<HTMLTextAreaElement>(null), dialog=useRef<HTMLDialogElement>(null), abort=useRef<AbortController|null>(null);
+ const [scrollRequest,setScrollRequest]=useState(0);
+ const conversation=useRef<HTMLDivElement>(null), input=useRef<HTMLTextAreaElement>(null), dialog=useRef<HTMLDialogElement>(null), abort=useRef<AbortController|null>(null);
  const chat=chats.find(c=>c.id===active); const hasMessages=!!chat?.messages.length;
  useEffect(()=>{try{localStorage.setItem('gisogd-effort',effort)}catch{}},[effort]);
  useEffect(()=>{try{localStorage.setItem('gisogd-sidebar-collapsed',String(collapsed))}catch{}},[collapsed]);
  useEffect(()=>{document.documentElement.dataset.theme=theme;try{localStorage.setItem('gisogd-theme',theme)}catch{}},[theme]);
  useEffect(()=>{if(busy)return;try{localStorage.setItem('gisogd-chats',JSON.stringify(chats.slice(0,40)));setStorageError(false)}catch{setStorageError(true)}},[chats,busy]);
  useEffect(()=>{let mounted=true;const check=()=>request('/api/health').then(data=>{if(mounted){setOnline(true);if(data.model?.status)setModelState(data.model.status);if(data.index)setPublicIndex(data.index);if(Array.isArray(data.model?.reasoning_efforts)){const options=data.model.reasoning_efforts;setEffortOptions(options);setDefaultEffort(data.model.default_reasoning_effort);setEffort(current=>options.includes(current)?current:'')}}}).catch(()=>{if(mounted)setOnline(false)});check();const timer=setInterval(check,10000);return()=>{mounted=false;clearInterval(timer);abort.current?.abort();testAbort.current?.abort()}},[]);
- useEffect(()=>{if(skipFinalScroll.current){skipFinalScroll.current=false;return}if(followBottom.current)end.current?.scrollIntoView({behavior:'auto'})},[chats,busy]);
+ useLayoutEffect(()=>{
+  // Reveal the latest turn on navigation or submit, then let the reader scroll.
+  const viewport=conversation.current;
+  if(viewport)viewport.scrollTop=viewport.scrollHeight;
+ },[active,scrollRequest]);
  useEffect(()=>{if(settings){dialog.current?.showModal()}else{adminEpoch.current++;dialog.current?.close();setToken('');setAdminSession('');setStatus(null);setAdminError('');setAdminBusy(false)}},[settings]);
  async function refresh(auth=adminSession,login=false){
   if(!auth)return;const epoch=adminEpoch.current;if(login)setAdminBusy(true);
@@ -167,7 +171,7 @@ export function App(){
   const mid=retry?.id||id();
   const fresh:Message={id:mid,question:q,results:[],attachmentName:picture?.name,reasoningEffort:effort||defaultEffort};
   setChats(cs=>cs.map(c=>c.id===cid?{...c,messages:retry?c.messages.map(m=>m.id===mid?fresh:m):[...c.messages,fresh]}:c));
-  followBottom.current=true;if(!retry)setDraft('');if(!retry||picture)clearAttachment();setBusy(true);setPending(mid);abort.current=new AbortController();
+  setScrollRequest(request=>request+1);if(!retry)setDraft('');if(!retry||picture)clearAttachment();setBusy(true);setPending(mid);abort.current=new AbortController();
   const requestStarted=performance.now();
   const timeout=setTimeout(()=>abort.current?.abort(),390000);
   try{
@@ -177,7 +181,7 @@ export function App(){
    if(typeof data.answer!=='string'||!Array.isArray(data.sources)||!Array.isArray(data.paragraphs))throw Error('Неожиданный формат ответа сервера.');
    setChats(cs=>cs.map(c=>c.id===cid?{...c,messages:c.messages.map(m=>m.id===mid?{...m,answer:data.answer,paragraphs:data.paragraphs,supported:data.supported,results:data.sources,mode:data.mode,elapsedMs:performance.now()-requestStarted,reasoningEffort:data.metrics?.reasoning_effort||m.reasoningEffort}:m)}:c));setOnline(true);if(data.model_status)setModelState(data.model_status)
   }catch(e){const modelStatus=(e as Error & {modelStatus?:string}).modelStatus;if(modelStatus)setModelState(modelStatus);const error=(e as Error).name==='AbortError'?'Время ожидания истекло. Повторите запрос.':(e as Error).message;setChats(cs=>cs.map(c=>c.id===cid?{...c,messages:c.messages.map(m=>m.id===mid?{...m,error,elapsedMs:performance.now()-requestStarted}:m)}:c))}
-  finally{skipFinalScroll.current=true;clearTimeout(timeout);setBusy(false);setPending(null)}
+  finally{clearTimeout(timeout);setBusy(false);setPending(null)}
  }
  async function runIndex(max_pages?:number){setAdminBusy(true);setAdminError('');try{await request('/api/index/run',{method:'POST',headers:{Authorization:`Bearer ${adminSession}`,'Content-Type':'application/json'},body:JSON.stringify(max_pages?{max_pages}:{})});await refresh()}catch(e){setAdminError((e as Error).message)}finally{setAdminBusy(false)}}
  return <div className="app">
@@ -196,15 +200,25 @@ export function App(){
     <button className="settings-link theme-toggle" role="switch" aria-checked={theme==='dark'} aria-label="Тёмная тема" title={theme==='dark'?'Включить светлую тему':'Включить тёмную тему'} onClick={()=>setTheme(t=>t==='dark'?'light':'dark')}>{theme==='dark'?<Sun size={18}/>:<Moon size={18}/>}<span className="sidebar-label">{theme==='dark'?'Светлая тема':'Тёмная тема'}</span></button>
     <button className="settings-link" aria-label="Настройки" title="Настройки" onClick={()=>{setSettings(true);setMobile(false)}}><Settings size={18}/><span className="sidebar-label">Настройки</span></button>
    </div>
-   <div className="sidebar-footer" title={online===null?'Проверяем соединение':online?'Сервер подключён':'Сервер недоступен'}><span className={'dot '+(online?'on':'')}/><span className="sidebar-label">{online===null?'Проверяем соединение':online?'Сервер подключён':'Сервер недоступен'}</span></div>
   </div>
  </aside>
- <main>
+ <main className={hasMessages ? "chat-started" : undefined}>
   <button className="icon-button mobile-menu floating-menu" aria-label="Открыть меню" onClick={()=>setMobile(true)}><Menu size={20}/></button>
-  <div onScroll={e=>{const el=e.currentTarget;followBottom.current=el.scrollHeight-el.scrollTop-el.clientHeight<80}} className={'conversation '+(!hasMessages?'welcome-mode':'')}>
-  {!hasMessages?<section className="welcome"><div className="welcome-emblem"><BookOpen size={32} strokeWidth={1.6}/><span className="emblem-spark" aria-hidden="true">+</span></div><h1>Разберёмся в ГИСОГД</h1><p className="welcome-description">Задайте вопрос о работе в системе.<br/>Найдём нужную инструкцию в руководстве пользователя.</p><p className="welcome-privacy">История хранится в этом браузере; скриншоты не сохраняются.</p></section>:<div className="messages">{chat!.messages.map(m=><section className="turn" key={m.id}><div className="question"><span>Вы</span><p>{m.question}</p>{m.attachmentName&&<small>Скриншот: {m.attachmentName} · для повторного запроса прикрепите заново</small>}</div><div className="response"><div className="response-title"><span className="mini-emblem"><BookOpen size={17}/></span>{m.mode==='documentation'?'Материалы документации':'Помощник ГИСОГД'}</div>{busy&&pending===m.id&&!m.answer?<div role="status" className="loading"><RefreshCw size={17}/>Ищем документацию и готовим ответ…</div>:m.error?<>{m.answer&&<ModelAnswer message={m}/>}<div className="error" role="alert">{m.error}</div></>:m.answer!==undefined?<ModelAnswer message={m}/>:<ModelAnswer message={{...m,answer:m.results.length?'Найдены разделы документации.':'В текущем индексе ничего не найдено. Попробуйте другое название функции.'}}/>}{<AnswerActions message={m} retry={m.id===chat!.messages.at(-1)?.id?()=>send(m.question,m):undefined} disabled={busy||readingImage}/>}</div></section>)}<div ref={end}/></div>}
+  <div className="chat-stage">
+   <div className="conversation welcome-mode" aria-hidden={hasMessages}>
+    <section className="welcome"><div className="welcome-emblem"><BookOpen size={32} strokeWidth={1.6}/><span className="emblem-spark" aria-hidden="true">+</span></div><h1>Разберёмся в ГИСОГД</h1><p className="welcome-description">Задайте вопрос о работе в системе.<br/>Найдём нужную инструкцию в руководстве пользователя.</p><p className="welcome-privacy">История хранится в этом браузере; скриншоты не сохраняются.</p></section>
+   </div>
+   {hasMessages && <div ref={conversation} className="conversation chat-scroll">
+    <div className="messages">{chat!.messages.map(m=><section className="turn" key={m.id}><div className="question"><span>Вы</span><p>{m.question}</p>{m.attachmentName&&<small>Скриншот: {m.attachmentName} · для повторного запроса прикрепите заново</small>}</div><div className="response"><div className="response-title"><span className="mini-emblem"><BookOpen size={17}/></span>{m.mode==='documentation'?'Материалы документации':'Помощник ГИСОГД'}</div>{busy&&pending===m.id&&!m.answer?<div role="status" className="loading"><RefreshCw size={17}/>Ищем документацию и готовим ответ…</div>:m.error?<>{m.answer&&<ModelAnswer message={m}/>}<div className="error" role="alert">{m.error}</div></>:m.answer!==undefined?<ModelAnswer message={m}/>:<ModelAnswer message={{...m,answer:m.results.length?'Найдены разделы документации.':'В текущем индексе ничего не найдено. Попробуйте другое название функции.'}}/>}{<AnswerActions message={m} retry={m.id===chat!.messages.at(-1)?.id?()=>send(m.question,m):undefined} disabled={busy||readingImage}/>}</div></section>)}</div>
+   </div>}
   </div>
-  <div className="composer-wrap"><div className="model-notice" role="status">{online===false?<span className="unavailable">Сервер недоступен</span>:['unavailable','unconfigured'].includes(modelState)?<><span className="unavailable">Модель недоступна</span>{' · Поиск по документации'}{indexNotice(publicIndex)?' · '+indexNotice(publicIndex):''}</>:indexNotice(publicIndex)||'Qwen · Ответы по документации'}</div>{attachmentError&&<p className="error" role="alert">{attachmentError}</p>}{attachment&&<div className="attachment-preview"><img src={attachment.data} alt="Прикреплённый скриншот"/><span>{attachment.name}</span><button className="icon-button" aria-label="Убрать скриншот" onClick={clearAttachment}><X size={16}/></button></div>}<form className="composer" onSubmit={e=>{e.preventDefault();send()}}><textarea ref={input} aria-label="Вопрос по документации" placeholder="Например, как загрузить координаты объекта из CSV?" maxLength={4000} rows={2} value={draft} onChange={e=>setDraft(e.target.value)} onKeyDown={e=>{if(e.key==='Enter'&&!e.shiftKey&&!e.nativeEvent.isComposing){e.preventDefault();send()}}}/><div className="composer-actions"><input ref={fileInput} className="file-input" type="file" accept="image/png,image/jpeg,image/webp" aria-label="Скриншот" onChange={e=>{attach(e.target.files?.[0]);e.target.value=''}}/><button type="button" className="attachment-button" aria-label="Прикрепить скриншот" title={readingImage?'Читаем файл…':'Прикрепить скриншот'} disabled={busy||readingImage} onClick={()=>fileInput.current?.click()}>{readingImage?<RefreshCw size={19}/>:<Paperclip size={19}/>}</button><button className="send" aria-label="Отправить вопрос" disabled={!draft.trim()||busy||readingImage}><ArrowUp size={21}/></button></div></form>{storageError&&<p className="error" role="alert">История не сохранена: хранилище браузера заполнено.</p>}</div>
+  <div className="composer-wrap">
+   <div className="model-notice-wrap" aria-hidden={hasMessages}>
+    <div className="model-notice-inner">
+     <div className="model-notice" role="status">{online===false?<span className="unavailable">Сервер недоступен</span>:['unavailable','unconfigured'].includes(modelState)?<><span className="unavailable">Модель недоступна</span>{' · Поиск по документации'}{indexNotice(publicIndex)?' · '+indexNotice(publicIndex):''}</>:indexNotice(publicIndex)||'Qwen · Ответы по документации'}</div>
+    </div>
+   </div>
+   {attachmentError&&<p className="error" role="alert">{attachmentError}</p>}{attachment&&<div className="attachment-preview"><img src={attachment.data} alt="Прикреплённый скриншот"/><span>{attachment.name}</span><button className="icon-button" aria-label="Убрать скриншот" onClick={clearAttachment}><X size={16}/></button></div>}<form className="composer" onSubmit={e=>{e.preventDefault();send()}}><textarea ref={input} aria-label="Вопрос по документации" placeholder="Например, как загрузить координаты объекта из CSV?" maxLength={4000} rows={2} value={draft} onChange={e=>setDraft(e.target.value)} onKeyDown={e=>{if(e.key==='Enter'&&!e.shiftKey&&!e.nativeEvent.isComposing){e.preventDefault();send()}}}/><div className="composer-actions"><input ref={fileInput} className="file-input" type="file" accept="image/png,image/jpeg,image/webp" aria-label="Скриншот" onChange={e=>{attach(e.target.files?.[0]);e.target.value=''}}/><button type="button" className="attachment-button" aria-label="Прикрепить скриншот" title={readingImage?'Читаем файл…':'Прикрепить скриншот'} disabled={busy||readingImage} onClick={()=>fileInput.current?.click()}>{readingImage?<RefreshCw size={19}/>:<Paperclip size={19}/>}</button><button className="send" aria-label="Отправить вопрос" disabled={!draft.trim()||busy||readingImage}><ArrowUp size={21}/></button></div></form>{storageError&&<p className="error" role="alert">История не сохранена: хранилище браузера заполнено.</p>}</div>
  </main>
  <dialog ref={dialog} onCancel={()=>setSettings(false)} onClick={e=>{if(e.target===dialog.current)setSettings(false)}} aria-labelledby="settings-title"><div className="modal-header"><div><span className="eyebrow">ПАРАМЕТРЫ ПОМОЩНИКА</span><h2 id="settings-title">Настройки</h2></div><button className="icon-button" aria-label="Закрыть настройки" onClick={()=>setSettings(false)}><X size={21}/></button></div><div className="modal-content">
  <section aria-labelledby="model-settings-title"><h3 id="model-settings-title">Модель</h3>

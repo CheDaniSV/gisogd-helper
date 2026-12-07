@@ -24,7 +24,7 @@ test('chat displays answer with sources and stores history',async()=>{
  render(<App/>);fireEvent.change(screen.getByRole('textbox',{name:'Вопрос по документации'}),{target:{value:'импорт координат'}});fireEvent.click(screen.getByRole('button',{name:'Отправить вопрос'}));
  await screen.findByText('Выберите CSV для импорта.');
  expect(screen.getByRole('link',{name:/Инструкция — CSV/}).getAttribute('href')).toContain('#csv');
- expect(localStorage.getItem('gisogd-chats')).toContain('импорт координат');
+ await waitFor(()=>expect(localStorage.getItem('gisogd-chats')).toContain('импорт координат'));
 });
 test('empty results and transport errors are explicit',async()=>{
  render(<App/>);fireEvent.change(screen.getByRole('textbox',{name:'Вопрос по документации'}),{target:{value:'Работа с картой'}});fireEvent.click(screen.getByRole('button',{name:'Отправить вопрос'}));
@@ -32,6 +32,26 @@ test('empty results and transport errors are explicit',async()=>{
  vi.mocked(fetch).mockRejectedValueOnce(new Error('Нет соединения'));
  fireEvent.change(screen.getByRole('textbox',{name:'Вопрос по документации'}),{target:{value:'ещё вопрос'}});fireEvent.click(screen.getByRole('button',{name:'Отправить вопрос'}));
  await screen.findByText('Нет соединения');
+});
+
+test('index status is shown only on the welcome screen',async()=>{
+ vi.mocked(fetch).mockImplementation((url)=>response(String(url).includes('/health')
+  ?{status:'ok',index:{...status,last_success_at:'2026-12-07T03:59:00Z'}}
+  :{answer:'Ответ из документации',sources:[],paragraphs:[]}));
+ render(<App/>);
+ await waitFor(()=>expect(screen.getByRole('status').textContent).toContain('Последнее обновление:'));
+ expect(document.querySelector('.sidebar-footer')).toBeNull();
+
+ fireEvent.change(screen.getByRole('textbox',{name:'Вопрос по документации'}),{target:{value:'Где карта?'}});
+ fireEvent.click(screen.getByRole('button',{name:'Отправить вопрос'}));
+ expect(screen.queryByRole('heading',{name:'Разберёмся в ГИСОГД'})).toBeNull();
+ expect(screen.queryAllByRole('status').map(element=>element.textContent).join('')).not.toContain('Последнее обновление:');
+ await screen.findByText('Ответ из документации');
+
+ fireEvent.click(screen.getByRole('button',{name:'Новый чат'}));
+ expect(screen.getByRole('status').textContent).toContain('Последнее обновление:');
+ fireEvent.click(screen.getByRole('button',{name:'Где карта?'}));
+ expect(screen.queryByRole('status')).toBeNull();
 });
 test('settings use Bearer token and send a limited run; closing clears token',async()=>{
  vi.mocked(fetch).mockImplementation((url)=>response(String(url).includes('/index/status')?status:{status:'ok'}));
@@ -100,7 +120,8 @@ test('model outage shows documentation search and updates model state after reco
  fireEvent.change(screen.getByRole('textbox',{name:'Вопрос по документации'}),{target:{value:'А дальше?'}});
  fireEvent.click(screen.getByRole('button',{name:'Отправить вопрос'}));
  await screen.findByText('Ответ модели');
- expect(screen.getByText('Qwen · Ответы по документации')).toBeTruthy();
+ fireEvent.click(screen.getByRole('button',{name:'Новый чат'}));
+ expect(screen.getByRole('status').textContent).toBe('Qwen · Ответы по документации');
 });
 
 test('effort is public, uses server defaults, persists and is sent with the question',async()=>{
@@ -190,25 +211,38 @@ test('answer lists each source once at the end without excerpt cards',async()=>{
 });
 
 
-test('stream appends paragraphs and preserves their DOM nodes at completion',async()=>{
+test('stream preserves the scroll position and paragraph DOM nodes',async()=>{
  let controller!:ReadableStreamDefaultController<Uint8Array>;
  const body=new ReadableStream<Uint8Array>({start(c){controller=c}});
  vi.mocked(fetch).mockImplementation(url=>String(url).includes('/chat')?Promise.resolve(new Response(body,{headers:{'Content-Type':'text/event-stream'}})):response({status:'ok'}));
- render(<App/>);
+ const view=render(<App/>);
  fireEvent.change(screen.getByRole('textbox',{name:'Вопрос по документации'}),{target:{value:'Импорт'}});
  fireEvent.click(screen.getByRole('button',{name:'Отправить вопрос'}));
+ const viewport=view.container.querySelector<HTMLDivElement>('.chat-scroll')!;
+ expect(viewport).toBeTruthy();
+ const scrollIntoView=vi.mocked(HTMLElement.prototype.scrollIntoView);
+ scrollIntoView.mockClear();
+ viewport.scrollTop=120;
+ fireEvent.scroll(viewport);
  const paragraph={text:'Первый проверенный абзац.',citations:[{source_id:1,quote:'Подтверждение'}]};
  const emit=(event:unknown)=>controller.enqueue(new TextEncoder().encode('data: '+JSON.stringify(event)+'\n\n'));
  emit({type:'paragraph_update',index:0,paragraph:{...paragraph,text:'Начало'}});
  const node=await screen.findByText('Начало');
+ expect(viewport.scrollTop).toBe(120);
+ expect(scrollIntoView).not.toHaveBeenCalled();
+ viewport.scrollTop=240;
+ fireEvent.scroll(viewport);
  emit({type:'paragraph_update',index:0,paragraph});
  await screen.findByText(paragraph.text);
+ expect(viewport.scrollTop).toBe(240);
  expect(screen.getByText(paragraph.text)).toBe(node);
  emit({type:'paragraph',index:0,paragraph});
  expect((screen.getByRole('button',{name:'Отправить вопрос'}) as HTMLButtonElement).disabled).toBe(true);
  emit({type:'done',result:{answer:paragraph.text,paragraphs:[paragraph],sources:[],supported:true,mode:'model'}});controller.close();
  await waitFor(()=>expect(localStorage.getItem('gisogd-chats')).toContain(paragraph.text));
  expect(screen.getByText(paragraph.text)).toBe(node);
+ expect(viewport.scrollTop).toBe(240);
+ expect(scrollIntoView).not.toHaveBeenCalled();
 });
 
 
