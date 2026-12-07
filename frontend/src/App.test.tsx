@@ -1,0 +1,270 @@
+// @vitest-environment jsdom
+import React from 'react';
+import {beforeEach,afterEach,test,expect,vi} from 'vitest';
+import {render,screen,fireEvent,cleanup,waitFor} from '@testing-library/react';
+import {App,MarkdownAnswer} from './main';
+const response=(value:unknown,status=200)=>Promise.resolve({ok:status<400,status,json:async()=>value} as Response);
+const status={state:'idle',pages:5,chunks:12,last_success_at:null,schedule:{enabled:true,next_run_at:null}};
+beforeEach(()=>{
+ localStorage.clear();
+ Object.defineProperty(window,'matchMedia',{writable:true,value:()=>({matches:false})});
+ HTMLElement.prototype.scrollIntoView=vi.fn();
+ HTMLDialogElement.prototype.showModal=function(){this.setAttribute('open','')};
+ HTMLDialogElement.prototype.close=function(){this.removeAttribute('open')};
+ vi.stubGlobal('fetch',vi.fn((url:string)=>response(url.includes('health')?{status:'ok',model:{reasoning_efforts:['off','low','high','xhigh'],default_reasoning_effort:'high'}}:{answer:'В текущем индексе ничего не найдено.',sources:[],paragraphs:[],supported:false})));
+});
+afterEach(()=>{cleanup();vi.unstubAllGlobals()});
+test('theme toggle persists and no search is sent on startup',async()=>{
+ render(<App/>);fireEvent.click(screen.getByRole('switch',{name:'Тёмная тема'}));
+ expect(document.documentElement.dataset.theme).toBe('dark');expect(localStorage.getItem('gisogd-theme')).toBe('dark');
+ await waitFor(()=>expect(fetch).toHaveBeenCalledTimes(1));
+});
+test('chat displays answer with sources and stores history',async()=>{
+ vi.mocked(fetch).mockImplementation((url)=>response(String(url).includes('/chat')?{answer:'Выберите CSV для импорта.',paragraphs:[{text:'Выберите CSV для импорта.',citations:[{source_id:1,quote:'Проверяемый фрагмент'}]}],supported:true,sources:[{id:1,...{title:'Инструкция',heading:'CSV',body:'Проверяемый фрагмент',source_url:'https://help.gemsdev.ru/user/test.html#csv',images:[]}}]}:{status:'ok'}));
+ render(<App/>);fireEvent.change(screen.getByRole('textbox',{name:'Вопрос по документации'}),{target:{value:'импорт координат'}});fireEvent.click(screen.getByRole('button',{name:'Отправить вопрос'}));
+ await screen.findByText('Выберите CSV для импорта.');
+ expect(screen.getByRole('link',{name:/Инструкция — CSV/}).getAttribute('href')).toContain('#csv');
+ expect(localStorage.getItem('gisogd-chats')).toContain('импорт координат');
+});
+test('empty results and transport errors are explicit',async()=>{
+ render(<App/>);fireEvent.change(screen.getByRole('textbox',{name:'Вопрос по документации'}),{target:{value:'Работа с картой'}});fireEvent.click(screen.getByRole('button',{name:'Отправить вопрос'}));
+ await screen.findByText(/В текущем индексе ничего/);
+ vi.mocked(fetch).mockRejectedValueOnce(new Error('Нет соединения'));
+ fireEvent.change(screen.getByRole('textbox',{name:'Вопрос по документации'}),{target:{value:'ещё вопрос'}});fireEvent.click(screen.getByRole('button',{name:'Отправить вопрос'}));
+ await screen.findByText('Нет соединения');
+});
+test('settings use Bearer token and send a limited run; closing clears token',async()=>{
+ vi.mocked(fetch).mockImplementation((url)=>response(String(url).includes('/index/status')?status:{status:'ok'}));
+ render(<App/>);fireEvent.click(screen.getByRole('button',{name:'Настройки'}));
+ fireEvent.change(screen.getByLabelText('Токен администратора'),{target:{value:'test-token'}});fireEvent.click(screen.getByRole('button',{name:'Войти'}));
+ await screen.findByText('5 / 12');fireEvent.click(screen.getByRole('button',{name:'Проверить 5 страниц'}));
+ await waitFor(()=>expect(fetch).toHaveBeenCalledWith('/api/index/run',expect.objectContaining({body:'{"max_pages":5}',headers:expect.objectContaining({Authorization:'Bearer test-token'})})));
+ fireEvent.click(screen.getByRole('button',{name:'Закрыть настройки'}));fireEvent.click(screen.getByRole('button',{name:'Настройки'}));expect((screen.getByLabelText('Токен администратора') as HTMLInputElement).value).toBe('');
+ expect(JSON.stringify(localStorage)).not.toContain('test-token');
+});
+test('running index disables manual update',async()=>{
+ vi.mocked(fetch).mockImplementation((url)=>response(String(url).includes('/index/status')?{...status,state:'running',progress:{checked:2,updated:1}}:{status:'ok'}));
+ render(<App/>);fireEvent.click(screen.getByRole('button',{name:'Настройки'}));fireEvent.change(screen.getByLabelText('Токен администратора'),{target:{value:'test'}});fireEvent.click(screen.getByRole('button',{name:'Войти'}));
+ await screen.findByText('Идёт индексация');expect((screen.getByRole('button',{name:'Обновить индекс'}) as HTMLButtonElement).disabled).toBe(true);
+});
+
+test('follow-up sends bounded history only from the active chat without authorization',async()=>{
+ vi.mocked(fetch).mockImplementation((url)=>response(String(url).includes('/chat')?{answer:'Ответ из документации',sources:[],paragraphs:[],supported:false}:{status:'ok'}));
+ render(<App/>);
+ const field=screen.getByRole('textbox',{name:'Вопрос по документации'});
+ fireEvent.change(field,{target:{value:'Первый вопрос'}});fireEvent.click(screen.getByRole('button',{name:'Отправить вопрос'}));
+ await screen.findByText('Ответ из документации');
+ fireEvent.change(field,{target:{value:'А дальше?'}});fireEvent.click(screen.getByRole('button',{name:'Отправить вопрос'}));
+ await waitFor(()=>expect(screen.getAllByText('Ответ из документации')).toHaveLength(2));
+ const calls=vi.mocked(fetch).mock.calls.filter(c=>c[0]==='/api/chat/stream');
+ expect(JSON.parse(String(calls[1][1]?.body)).history).toEqual([{question:'Первый вопрос',answer:'Ответ из документации'}]);
+ expect(calls[1][1]?.headers).toEqual({'Content-Type':'application/json'});
+ fireEvent.click(screen.getByRole('button',{name:/Новый чат/}));
+ fireEvent.change(field,{target:{value:'Другой вопрос'}});fireEvent.click(screen.getByRole('button',{name:'Отправить вопрос'}));
+ await screen.findByText('Ответ из документации');
+ const last=vi.mocked(fetch).mock.calls.filter(c=>c[0]==='/api/chat/stream').at(-1);
+ expect(JSON.parse(String(last?.[1]?.body)).history).toEqual([]);
+});
+
+test('screenshot is sent with question but never stored in localStorage',async()=>{
+ render(<App/>);
+ const file=new File(['image bytes'],'screen.png',{type:'image/png'});
+ fireEvent.change(screen.getByLabelText('Скриншот'),{target:{files:[file]}});
+ await screen.findByAltText('Прикреплённый скриншот');
+ fireEvent.change(screen.getByRole('textbox',{name:'Вопрос по документации'}),{target:{value:'Что за ошибка?'}});
+ fireEvent.click(screen.getByRole('button',{name:'Отправить вопрос'}));
+ await screen.findByText(/В текущем индексе ничего/);
+ const call=vi.mocked(fetch).mock.calls.find(c=>c[0]==='/api/chat/stream');
+ expect(JSON.parse(String(call?.[1]?.body)).image).toMatch(/^data:image\/png;base64,/);
+ expect(localStorage.getItem('gisogd-chats')).not.toContain('base64');
+ expect(screen.queryByAltText('Прикреплённый скриншот')).toBeNull();
+});
+
+test('chat configuration errors are displayed without administrator-token advice',async()=>{
+ vi.mocked(fetch).mockImplementation((url)=>response(String(url).includes('/chat')?{detail:'На сервере не задан QWEN_API_KEY.'}:{status:'ok'},String(url).includes('/chat')?503:200));
+ render(<App/>);fireEvent.change(screen.getByRole('textbox',{name:'Вопрос по документации'}),{target:{value:'Работа с картой'}});fireEvent.click(screen.getByRole('button',{name:'Отправить вопрос'}));
+ await screen.findByText('На сервере не задан QWEN_API_KEY.');
+ expect(screen.queryByText(/Проверьте INDEX_ADMIN_TOKEN/)).toBeNull();
+});
+
+test('model outage shows documentation search and updates model state after recovery',async()=>{
+ vi.mocked(fetch).mockImplementation((url)=>response(String(url).includes('health')?{status:'ok',model:{status:'unavailable'}}:{answer:'Модель недоступна. Найдены разделы документации.',paragraphs:[],supported:false,mode:'documentation',model_status:'unavailable',sources:[{title:'Импорт',heading:'CSV',body:'Фрагмент инструкции',source_url:'https://help.gemsdev.ru/user/test.html',images:[]}]}));
+ render(<App/>);
+ await screen.findByText('Модель недоступна');
+ fireEvent.change(screen.getByRole('textbox',{name:'Вопрос по документации'}),{target:{value:'Импорт CSV'}});
+ fireEvent.click(screen.getByRole('button',{name:'Отправить вопрос'}));
+ await screen.findByRole('link',{name:/Импорт — CSV/});
+ expect(screen.getByText('Материалы документации')).toBeTruthy();
+ expect(screen.queryByRole('alert')).toBeNull();
+ vi.mocked(fetch).mockResolvedValueOnce(await response({answer:'Ответ модели',paragraphs:[],supported:false,mode:'model',model_status:'available',sources:[]}));
+ fireEvent.change(screen.getByRole('textbox',{name:'Вопрос по документации'}),{target:{value:'А дальше?'}});
+ fireEvent.click(screen.getByRole('button',{name:'Отправить вопрос'}));
+ await screen.findByText('Ответ модели');
+ expect(screen.getByText('Qwen · Ответы по документации')).toBeTruthy();
+});
+
+test('effort is public, uses server defaults, persists and is sent with the question',async()=>{
+ render(<App/>);fireEvent.click(screen.getByRole('button',{name:'Настройки'}));
+ const select=screen.getByRole('combobox',{name:'Уровень рассуждений'}) as HTMLSelectElement;
+ await screen.findByRole('option',{name:'xhigh'});
+ expect(select.value).toBe('');
+ fireEvent.change(select,{target:{value:'xhigh'}});
+ expect(localStorage.getItem('gisogd-effort')).toBe('xhigh');
+ fireEvent.click(screen.getByRole('button',{name:'Закрыть настройки'}));
+ fireEvent.change(screen.getByRole('textbox',{name:'Вопрос по документации'}),{target:{value:'Карта'}});
+ fireEvent.click(screen.getByRole('button',{name:'Отправить вопрос'}));
+ await screen.findByText(/В текущем индексе ничего/);
+ const call=vi.mocked(fetch).mock.calls.find(c=>c[0]==='/api/chat/stream');
+ expect(JSON.parse(String(call?.[1]?.body)).effort).toBe('xhigh');
+ cleanup();render(<App/>);fireEvent.click(screen.getByRole('button',{name:'Настройки'}));
+ await screen.findByRole('option',{name:'xhigh'});
+ expect((screen.getByRole('combobox',{name:'Уровень рассуждений'}) as HTMLSelectElement).value).toBe('xhigh');
+});
+
+test('connection test calls the public model endpoint only on explicit click',async()=>{
+ vi.mocked(fetch).mockImplementation((url)=>response(String(url)==='/api/model/test'?{status:'available',elapsed_ms:420}:{status:'ok'}));
+ render(<App/>);fireEvent.click(screen.getByRole('button',{name:'Настройки'}));
+ expect(vi.mocked(fetch).mock.calls.some(c=>c[0]==='/api/model/test')).toBe(false);
+ fireEvent.click(screen.getByRole('button',{name:'Проверить подключение'}));
+ await screen.findByText('Подключение работает · 0.4 с');
+ const call=vi.mocked(fetch).mock.calls.find(c=>c[0]==='/api/model/test');
+ expect(call?.[1]?.method).toBe('POST');expect(call?.[1]?.headers).toBeUndefined();
+});
+
+test('public index notice shows running and empty states without admin requests',async()=>{
+ vi.mocked(fetch).mockResolvedValue(await response({status:'ok',index:{state:'running',pages:42}}));
+ render(<App/>);await screen.findByText('Идёт индексация · В индексе страниц: 42');
+ expect(vi.mocked(fetch).mock.calls.some(c=>String(c[0]).includes('/index/status'))).toBe(false);
+ cleanup();vi.mocked(fetch).mockResolvedValue(await response({status:'ok',index:{state:'empty',pages:0}}));
+ render(<App/>);await screen.findByText('Документация ещё не проиндексирована');
+});
+
+test('admin details require login and a response arriving after close cannot unlock them',async()=>{
+ let resolveLogin: (r:Response)=>void=()=>{};
+ vi.mocked(fetch).mockImplementation((url)=>String(url).includes('/index/status')?new Promise<Response>(resolve=>{resolveLogin=resolve}):response({status:'ok'}));
+ render(<App/>);fireEvent.click(screen.getByRole('button',{name:'Настройки'}));
+ expect(screen.queryByText(/Полный обход может занять время/)).toBeNull();
+ fireEvent.change(screen.getByLabelText('Токен администратора'),{target:{value:'secret'}});
+ expect(vi.mocked(fetch).mock.calls.some(c=>String(c[0]).includes('/index/status'))).toBe(false);
+ fireEvent.click(screen.getByRole('button',{name:'Войти'}));
+ fireEvent.click(screen.getByRole('button',{name:'Закрыть настройки'}));
+ resolveLogin(await response(status));
+ fireEvent.click(screen.getByRole('button',{name:'Настройки'}));
+ await waitFor(()=>expect(screen.getByRole('button',{name:'Войти'})).toBeTruthy());
+ expect(screen.queryByText(/Полный обход может занять время/)).toBeNull();
+ expect(screen.queryByRole('button',{name:'Обновить индекс'})).toBeNull();
+});
+
+
+test('compact sidebar persists and its controls remain accessible',async()=>{
+ const view=render(<App/>);
+ fireEvent.click(screen.getByRole('button',{name:'Свернуть боковую панель'}));
+ expect(localStorage.getItem('gisogd-sidebar-collapsed')).toBe('true');
+ expect(screen.getByRole('complementary').classList.contains('collapsed')).toBe(true);
+ view.unmount();render(<App/>);
+ expect(screen.getByRole('button',{name:'Развернуть боковую панель'}).getAttribute('aria-expanded')).toBe('false');
+ fireEvent.click(screen.getByRole('switch',{name:'Тёмная тема'}));
+ expect(document.documentElement.dataset.theme).toBe('dark');
+ fireEvent.click(screen.getByRole('button',{name:'Настройки'}));
+ expect(screen.getByRole('dialog')).toBeTruthy();
+ fireEvent.click(screen.getByRole('button',{name:'Закрыть настройки'}));
+ fireEvent.click(screen.getByRole('button',{name:'Развернуть боковую панель'}));
+ expect(localStorage.getItem('gisogd-sidebar-collapsed')).toBe('false');
+ await waitFor(()=>expect(fetch).toHaveBeenCalled());
+});
+
+
+test('answer lists each source once at the end without excerpt cards',async()=>{
+ vi.mocked(fetch).mockImplementation((url)=>response(String(url).includes('/chat')?{
+ answer:'Первый абзац.\nВторой абзац.',supported:true,
+ paragraphs:[{text:'Первый абзац.',citations:[{source_id:1,quote:'Подтверждающая цитата'}]},{text:'Второй абзац.',citations:[{source_id:1,quote:'Подтверждающая цитата'}]}],
+ sources:[1,2].map(id=>({id,title:'Импортер данных',heading:'Авторизация',body:'Подтверждающая цитата',source_url:'https://help.gemsdev.ru/user/test.html#login',images:[]}))
+ }:{status:'ok'}));
+ render(<App/>);
+ fireEvent.change(screen.getByRole('textbox',{name:'Вопрос по документации'}),{target:{value:'Как авторизоваться?'}});
+ fireEvent.click(screen.getByRole('button',{name:'Отправить вопрос'}));
+ await screen.findByText('Второй абзац.');
+ expect(screen.getAllByRole('link',{name:/Импортер данных — Авторизация/})).toHaveLength(1);
+ expect(document.querySelector('.model-answer details')).toBeNull();
+ expect(screen.queryByText('Подтверждающая цитата')).toBeNull();
+});
+
+
+test('stream appends paragraphs and preserves their DOM nodes at completion',async()=>{
+ let controller!:ReadableStreamDefaultController<Uint8Array>;
+ const body=new ReadableStream<Uint8Array>({start(c){controller=c}});
+ vi.mocked(fetch).mockImplementation(url=>String(url).includes('/chat')?Promise.resolve(new Response(body,{headers:{'Content-Type':'text/event-stream'}})):response({status:'ok'}));
+ render(<App/>);
+ fireEvent.change(screen.getByRole('textbox',{name:'Вопрос по документации'}),{target:{value:'Импорт'}});
+ fireEvent.click(screen.getByRole('button',{name:'Отправить вопрос'}));
+ const paragraph={text:'Первый проверенный абзац.',citations:[{source_id:1,quote:'Подтверждение'}]};
+ const emit=(event:unknown)=>controller.enqueue(new TextEncoder().encode('data: '+JSON.stringify(event)+'\n\n'));
+ emit({type:'paragraph_update',index:0,paragraph:{...paragraph,text:'Начало'}});
+ const node=await screen.findByText('Начало');
+ emit({type:'paragraph_update',index:0,paragraph});
+ await screen.findByText(paragraph.text);
+ expect(screen.getByText(paragraph.text)).toBe(node);
+ emit({type:'paragraph',index:0,paragraph});
+ expect((screen.getByRole('button',{name:'Отправить вопрос'}) as HTMLButtonElement).disabled).toBe(true);
+ emit({type:'done',result:{answer:paragraph.text,paragraphs:[paragraph],sources:[],supported:true,mode:'model'}});controller.close();
+ await waitFor(()=>expect(localStorage.getItem('gisogd-chats')).toContain(paragraph.text));
+ expect(screen.getByText(paragraph.text)).toBe(node);
+});
+
+
+test('regenerate replaces only the last answer and excludes it from history',async()=>{
+ let count=0;
+ vi.mocked(fetch).mockImplementation(url=>response(String(url).includes('/chat')?{answer:`Ответ ${++count}`,paragraphs:[],sources:[],supported:true}:{status:'ok'}));
+ render(<App/>);
+ const input=screen.getByRole('textbox',{name:'Вопрос по документации'});
+ for(const question of ['Первый вопрос','Последний вопрос']){
+  fireEvent.change(input,{target:{value:question}});
+  fireEvent.click(screen.getByRole('button',{name:'Отправить вопрос'}));
+  await screen.findByText(`Ответ ${count}`);
+ }
+ fireEvent.change(input,{target:{value:'Мой черновик'}});
+ expect(screen.getAllByRole('button',{name:'Перегенерировать'})).toHaveLength(1);
+ fireEvent.click(screen.getByRole('button',{name:'Перегенерировать'}));
+ await screen.findByText('Ответ 3');
+ expect(screen.queryByText('Ответ 2')).toBeNull();
+ expect(screen.getAllByText('Последний вопрос').filter(el=>el.tagName==='P')).toHaveLength(1);
+ expect((input as HTMLTextAreaElement).value).toBe('Мой черновик');
+ const call=vi.mocked(fetch).mock.calls.filter(c=>c[0]==='/api/chat/stream').at(-1)!;
+ const payload=JSON.parse(call[1]!.body as string);
+ expect(payload.question).toBe('Последний вопрос');
+ expect(payload.history).toEqual([{question:'Первый вопрос',answer:'Ответ 1'}]);
+ await waitFor(()=>expect(JSON.parse(localStorage.getItem('gisogd-chats')!)[0].messages).toHaveLength(2));
+});
+
+
+test('answer actions copy text and show inline reasoning and timing',async()=>{
+ const writeText=vi.fn().mockResolvedValue(undefined);
+ Object.defineProperty(navigator,'clipboard',{configurable:true,value:{writeText}});
+ vi.mocked(fetch).mockImplementation(url=>response(String(url).includes('/chat')?{answer:'Текст для копирования',paragraphs:[],sources:[],supported:true,metrics:{reasoning_effort:'high'}}:{status:'ok',model:{status:'unavailable'}}));
+ render(<App/>);
+ await waitFor(()=>expect(document.querySelector('.model-notice .unavailable')).not.toBeNull());
+ fireEvent.change(screen.getByRole('textbox',{name:'Вопрос по документации'}),{target:{value:'Вопрос'}});
+ fireEvent.click(screen.getByRole('button',{name:'Отправить вопрос'}));
+ await screen.findByText('Текст для копирования');
+ fireEvent.click(screen.getByRole('button',{name:'Скопировать ответ'}));
+ await waitFor(()=>expect(writeText).toHaveBeenCalledWith('Текст для копирования'));
+ expect(document.querySelector('.answer-metrics')?.textContent).toMatch(/^high · [0-9.]+ с$/);
+ expect(screen.queryByRole('tooltip')).toBeNull();
+});
+
+
+test('Markdown renders inline and block images, links, tables and plain answers without citations',()=>{
+ const text='Открыть [раздел](https://help.gemsdev.ru/user/page.html). Иконка ![иконка](https://help.gemsdev.ru/user/_images/icon.png).\n\n![Экран](https://help.gemsdev.ru/user/_images/screen.png)\n\n| Поле | Значение |\n| --- | --- |\n| Имя | Тест |\n\nПросто ответ без источников.';
+ render(<MarkdownAnswer text={text}/>);
+ expect(screen.getByRole('link',{name:'раздел'}).getAttribute('href')).toContain('page.html');
+ expect(screen.getAllByRole('img')).toHaveLength(2);
+ expect(screen.getByRole('table')).toBeTruthy();
+ expect(screen.getByText('Просто ответ без источников.')).toBeTruthy();
+});
+
+test('Markdown does not execute HTML or javascript URLs',()=>{
+ const {container}=render(<MarkdownAnswer text={'<script>alert(1)</script>\n\n[ссылка](javascript:alert)\n\n![рисунок](javascript:alert)'}/>);
+ expect(container.querySelector('script')).toBeNull();
+ expect(container.querySelector('[href^="javascript:"]')).toBeNull();
+ expect(container.querySelector('[src^="javascript:"]')).toBeNull();
+});

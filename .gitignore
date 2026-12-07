@@ -1,0 +1,11 @@
+.env
+.venv/
+__pycache__/
+*.db
+*.db-*
+
+*.db.lock
+*.db.server.lock
+*.db.status.json
+*.db.jobs.json
+*.db.jobs.tmp
