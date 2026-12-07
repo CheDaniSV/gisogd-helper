@@ -274,6 +274,9 @@ test('stream preserves the scroll position and paragraph DOM nodes',async()=>{
  const view=render(<App/>);
  fireEvent.change(screen.getByRole('textbox',{name:'Вопрос по документации'}),{target:{value:'Импорт'}});
  fireEvent.click(screen.getByRole('button',{name:'Отправить вопрос'}));
+ const loading=screen.getByText('Ищем документацию и готовим ответ…');
+ expect(loading.getAttribute('role')).toBe('status');
+ expect(loading.querySelector('.loading-pixels[aria-hidden="true"] span')).not.toBeNull();
  const viewport=view.container.querySelector<HTMLDivElement>('.chat-scroll')!;
  expect(viewport).toBeTruthy();
  const scrollIntoView=vi.mocked(HTMLElement.prototype.scrollIntoView);
@@ -284,6 +287,7 @@ test('stream preserves the scroll position and paragraph DOM nodes',async()=>{
  const emit=(event:unknown)=>controller.enqueue(new TextEncoder().encode('data: '+JSON.stringify(event)+'\n\n'));
  emit({type:'paragraph_update',index:0,paragraph:{...paragraph,text:'Начало'}});
  const node=await screen.findByText('Начало');
+ expect(loading.isConnected).toBe(false);
  expect(viewport.scrollTop).toBe(120);
  expect(scrollIntoView).not.toHaveBeenCalled();
  viewport.scrollTop=240;
@@ -307,14 +311,19 @@ test('regenerate replaces only the last answer and excludes it from history',asy
  vi.mocked(fetch).mockImplementation(url=>response(String(url).includes('/chat')?{answer:`Ответ ${++count}`,paragraphs:[],sources:[],supported:true}:{status:'ok'}));
  render(<App/>);
  const input=screen.getByRole('textbox',{name:'Вопрос по документации'});
+ const patterns:string[]=[];
+ const readPattern=()=>screen.getByText('Ищем документацию и готовим ответ…').querySelector('.loading-pixels')!.innerHTML;
  for(const question of ['Первый вопрос','Последний вопрос']){
   fireEvent.change(input,{target:{value:question}});
   fireEvent.click(screen.getByRole('button',{name:'Отправить вопрос'}));
+  patterns.push(readPattern());
   await screen.findByText(`Ответ ${count}`);
  }
+ expect(patterns[1]).not.toBe(patterns[0]);
  fireEvent.change(input,{target:{value:'Мой черновик'}});
  expect(screen.getAllByRole('button',{name:'Перегенерировать'})).toHaveLength(1);
  fireEvent.click(screen.getByRole('button',{name:'Перегенерировать'}));
+ expect(readPattern()).not.toBe(patterns[1]);
  await screen.findByText('Ответ 3');
  expect(screen.queryByText('Ответ 2')).toBeNull();
  expect(screen.getAllByText('Последний вопрос').filter(el=>el.tagName==='P')).toHaveLength(1);

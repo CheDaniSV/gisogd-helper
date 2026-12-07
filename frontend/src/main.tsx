@@ -111,6 +111,27 @@ function AnswerActions({message:m,retry,disabled}:{message:Message;retry?:()=>vo
  </div>
 }
 
+// Hex digits give each pixel its phase within the animation.
+const loadingPatterns = [
+ ['..2..','.2.2.','21012','.2.2.','..2..'], // Spark
+ ['.012.','b...3','a...4','9...5','.876.'], // Orbit
+ ['...3.','.1.34','.1234','0123.','.1...'], // Wave
+ ['01234','.1.3.','..2..','.5.7.','45678'], // Hourglass
+ ['..2..','..3.1','0.4.2','1.5.3','2.6.4'], // Equalizer
+ ['...01','..012','.123.','.34..','45...'], // Comet
+];
+
+function AnswerLoading({pattern}:{pattern:number}){
+ return <div className="loading" role="status">
+  <span className="loading-pixels" aria-hidden="true">
+   {loadingPatterns[pattern].flatMap((row,y)=>Array.from(row,(phase,x)=>phase==='.'?null:
+    <span key={y*5+x} style={{gridRow:y+1,gridColumn:x+1,animationDelay:`${-parseInt(phase,16)*70}ms`}}/>
+   ))}
+  </span>
+  Ищем документацию и готовим ответ…
+ </div>;
+}
+
 const questionExamples = [
  'Как загрузить координаты объекта из CSV?',
  'Как найти объект на карте?',
@@ -198,7 +219,8 @@ export function App(){
  const [chats,setChats]=useState<Chat[]>(readChats),[active,setActive]=useState<string|null>(null),[draft,setDraft]=useState(''),[busy,setBusy]=useState(false),[settings,setSettings]=useState(false),[mobile,setMobile]=useState(false),[filter,setFilter]=useState('');
  const [theme,setTheme]=useState(()=>localStorage.getItem('gisogd-theme')||(matchMedia('(prefers-color-scheme: dark)').matches?'dark':'light'));
  const [collapsed,setCollapsed]=useState(()=>{try{return localStorage.getItem('gisogd-sidebar-collapsed')==='true'}catch{return false}});
- const [pending,setPending]=useState<string|null>(null);
+ const [pending,setPending]=useState<{id:string;pattern:number}|null>(null);
+ const lastLoadingPattern=useRef<number|null>(null);
  const [attachment,setAttachment]=useState<{name:string;data:string}|null>(null),[attachmentError,setAttachmentError]=useState(''),[readingImage,setReadingImage]=useState(false);
  const fileInput=useRef<HTMLInputElement>(null), imageReadVersion=useRef(0);
  const [modelState,setModelState]=useState('unverified');
@@ -270,7 +292,14 @@ export function App(){
   const mid=retry?.id||id();
   const fresh:Message={id:mid,question:q,results:[],attachmentName:picture?.name,reasoningEffort:effort||defaultEffort};
   setChats(cs=>cs.map(c=>c.id===cid?{...c,messages:retry?c.messages.map(m=>m.id===mid?fresh:m):[...c.messages,fresh]}:c));
-  setScrollRequest(request=>request+1);if(!retry)setDraft('');if(!retry||picture)clearAttachment();setBusy(true);setPending(mid);abort.current=new AbortController();
+  setScrollRequest(request=>request+1);if(!retry)setDraft('');if(!retry||picture)clearAttachment();setBusy(true);
+  const previousPattern=lastLoadingPattern.current;
+  const choiceCount=loadingPatterns.length-(previousPattern===null?0:1);
+  const choice=Math.floor(Math.random()*choiceCount);
+  const pattern=previousPattern!==null&&choice>=previousPattern?choice+1:choice;
+  lastLoadingPattern.current=pattern;
+  setPending({id:mid,pattern});
+  abort.current=new AbortController();
   const requestStarted=performance.now();
   const timeout=setTimeout(()=>abort.current?.abort(),390000);
   try{
@@ -308,7 +337,7 @@ export function App(){
     <section className="welcome"><div className="welcome-emblem"><BookOpen size={32} strokeWidth={1.6}/><span className="emblem-spark" aria-hidden="true">+</span></div><h1>Разберёмся в ГИСОГД</h1><p className="welcome-description">Задайте вопрос о работе в системе.<br/>Найдём нужную инструкцию в руководстве пользователя.</p><p className="welcome-privacy">История хранится в этом браузере; скриншоты не сохраняются.</p></section>
    </div>
    {hasMessages && <div ref={conversation} className="conversation chat-scroll">
-    <div className="messages">{chat!.messages.map(m=><section className="turn" key={m.id}><div className="question"><span>Вы</span><div className="question-message"><CopyButton text={m.question} label="Скопировать сообщение"/><p>{m.question}</p></div>{m.attachmentName&&<small>Скриншот: {m.attachmentName} · для повторного запроса прикрепите заново</small>}</div><div className="response"><div className="response-title"><span className="mini-emblem"><BookOpen size={17}/></span>{m.mode==='documentation'?'Материалы документации':'Помощник ГИСОГД'}</div>{busy&&pending===m.id&&!m.answer?<div role="status" className="loading"><RefreshCw size={17}/>Ищем документацию и готовим ответ…</div>:m.error?<>{m.answer&&<ModelAnswer message={m}/>}<div className="error" role="alert">{m.error}</div></>:m.answer!==undefined?<ModelAnswer message={m}/>:<ModelAnswer message={{...m,answer:m.results.length?'Найдены разделы документации.':'В текущем индексе ничего не найдено. Попробуйте другое название функции.'}}/>}{<AnswerActions message={m} retry={m.id===chat!.messages.at(-1)?.id?()=>send(m.question,m):undefined} disabled={busy||readingImage}/>}</div></section>)}</div>
+    <div className="messages">{chat!.messages.map(m=><section className="turn" key={m.id}><div className="question"><span>Вы</span><div className="question-message"><CopyButton text={m.question} label="Скопировать сообщение"/><p>{m.question}</p></div>{m.attachmentName&&<small>Скриншот: {m.attachmentName} · для повторного запроса прикрепите заново</small>}</div><div className="response"><div className="response-title"><span className="mini-emblem"><BookOpen size={17}/></span>{m.mode==='documentation'?'Материалы документации':'Помощник ГИСОГД'}</div>{pending?.id===m.id&&!m.answer?<AnswerLoading pattern={pending.pattern}/>:m.error?<>{m.answer&&<ModelAnswer message={m}/>}<div className="error" role="alert">{m.error}</div></>:m.answer!==undefined?<ModelAnswer message={m}/>:<ModelAnswer message={{...m,answer:m.results.length?'Найдены разделы документации.':'В текущем индексе ничего не найдено. Попробуйте другое название функции.'}}/>}{<AnswerActions message={m} retry={m.id===chat!.messages.at(-1)?.id?()=>send(m.question,m):undefined} disabled={busy||readingImage}/>}</div></section>)}</div>
    </div>}
   </div>
   <div className="composer-wrap">
