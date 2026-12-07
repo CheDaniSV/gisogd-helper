@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import React from 'react';
 import {beforeEach,afterEach,test,expect,vi} from 'vitest';
-import {render,screen,fireEvent,cleanup,waitFor} from '@testing-library/react';
+import {act,render,screen,fireEvent,cleanup,waitFor} from '@testing-library/react';
 import {App,MarkdownAnswer} from './main';
 const response=(value:unknown,status=200)=>Promise.resolve({ok:status<400,status,json:async()=>value} as Response);
 const status={state:'idle',pages:5,chunks:12,last_success_at:null,schedule:{enabled:true,next_run_at:null}};
@@ -14,6 +14,39 @@ beforeEach(()=>{
  vi.stubGlobal('fetch',vi.fn((url:string)=>response(url.includes('health')?{status:'ok',model:{reasoning_efforts:['off','low','high','xhigh'],default_reasoning_effort:'high'}}:{answer:'В текущем индексе ничего не найдено.',sources:[],paragraphs:[],supported:false})));
 });
 afterEach(()=>{cleanup();vi.unstubAllGlobals()});
+test('the empty question field types a new hint every 30 seconds',async()=>{
+ vi.useFakeTimers();
+ try{
+  render(<App/>);
+  const field=screen.getByRole<HTMLTextAreaElement>('textbox',{name:'Вопрос по документации'});
+  const advance=async (ms:number)=>act(async()=>{vi.advanceTimersByTime(ms)});
+  expect(field.placeholder).toBe('К');
+  await advance(1000);
+  expect(field.placeholder).toBe('Как загрузить координаты объекта из CSV?');
+  await advance(28999);
+  expect(field.placeholder).toBe('Как загрузить координаты объекта из CSV?');
+  await advance(1);
+  expect(field.placeholder).toBe('К');
+  await advance(1000);
+  expect(field.placeholder).toBe('Как найти объект на карте?');
+  expect(field.value).toBe('');
+  fireEvent.change(field,{target:{value:'Мой вопрос'}});
+  await advance(30000);
+  expect(field.value).toBe('Мой вопрос');
+  expect(field.placeholder).toBe('Как найти объект на карте?');
+ }finally{
+  vi.useRealTimers();
+ }
+});
+
+test('question hints appear in full with reduced motion',async()=>{
+ window.matchMedia=(query)=>({matches:query==='(prefers-reduced-motion: reduce)'} as MediaQueryList);
+ render(<App/>);
+ expect(screen.getByRole<HTMLTextAreaElement>('textbox',{name:'Вопрос по документации'}).placeholder)
+  .toBe('Как загрузить координаты объекта из CSV?');
+ await waitFor(()=>expect(fetch).toHaveBeenCalled());
+});
+
 test('theme toggle persists and no search is sent on startup',async()=>{
  render(<App/>);fireEvent.click(screen.getByRole('switch',{name:'Тёмная тема'}));
  expect(document.documentElement.dataset.theme).toBe('dark');expect(localStorage.getItem('gisogd-theme')).toBe('dark');
@@ -98,6 +131,29 @@ test('screenshot is sent with question but never stored in localStorage',async()
  expect(JSON.parse(String(call?.[1]?.body)).image).toMatch(/^data:image\/png;base64,/);
  expect(localStorage.getItem('gisogd-chats')).not.toContain('base64');
  expect(screen.queryByAltText('Прикреплённый скриншот')).toBeNull();
+});
+
+test('pasting an image attaches it while text paste keeps its default behavior',async()=>{
+ render(<App/>);
+ const field=screen.getByRole<HTMLTextAreaElement>('textbox',{name:'Вопрос по документации'});
+ fireEvent.change(field,{target:{value:'Где находится объект?'}});
+ expect(fireEvent.paste(field,{clipboardData:{files:[],items:[{kind:'string',type:'text/plain'}]}})).toBe(true);
+
+ const image=new File(['image bytes'],'screenshot.png',{type:'image/png'});
+ expect(fireEvent.paste(field,{clipboardData:{files:[],items:[
+  {kind:'file',type:'image/png',getAsFile:()=>image},
+ ]}})).toBe(false);
+ await screen.findByAltText('Прикреплённый скриншот');
+ expect(field.value).toBe('Где находится объект?');
+ expect(fetch).not.toHaveBeenCalledWith('/api/chat/stream',expect.anything());
+
+ fireEvent.click(screen.getByRole('button',{name:'Отправить вопрос'}));
+ await screen.findByText(/В текущем индексе ничего/);
+ const call=vi.mocked(fetch).mock.calls.find(([url])=>url==='/api/chat/stream');
+ expect(JSON.parse(String(call?.[1]?.body))).toMatchObject({
+  question:'Где находится объект?',
+  image:expect.stringMatching(/^data:image\/png;base64,/),
+ });
 });
 
 test('chat configuration errors are displayed without administrator-token advice',async()=>{
@@ -271,17 +327,22 @@ test('regenerate replaces only the last answer and excludes it from history',asy
 });
 
 
-test('answer actions copy text and show inline reasoning and timing',async()=>{
+test('message actions copy the question and answer separately',async()=>{
  const writeText=vi.fn().mockResolvedValue(undefined);
  Object.defineProperty(navigator,'clipboard',{configurable:true,value:{writeText}});
  vi.mocked(fetch).mockImplementation(url=>response(String(url).includes('/chat')?{answer:'Текст для копирования',paragraphs:[],sources:[],supported:true,metrics:{reasoning_effort:'high'}}:{status:'ok',model:{status:'unavailable'}}));
  render(<App/>);
  await waitFor(()=>expect(document.querySelector('.model-notice .unavailable')).not.toBeNull());
- fireEvent.change(screen.getByRole('textbox',{name:'Вопрос по документации'}),{target:{value:'Вопрос'}});
+ const question='Как найти объект?\nУточнение по карте.';
+ fireEvent.change(screen.getByRole('textbox',{name:'Вопрос по документации'}),{target:{value:question}});
  fireEvent.click(screen.getByRole('button',{name:'Отправить вопрос'}));
  await screen.findByText('Текст для копирования');
+ expect(screen.queryByLabelText('Источники ответа')).toBeNull();
+ const copyQuestion=screen.getByRole('button',{name:'Скопировать сообщение'});
+ fireEvent.click(copyQuestion);
+ await waitFor(()=>expect(copyQuestion.title).toBe('Скопировано'));
  fireEvent.click(screen.getByRole('button',{name:'Скопировать ответ'}));
- await waitFor(()=>expect(writeText).toHaveBeenCalledWith('Текст для копирования'));
+ await waitFor(()=>expect(writeText.mock.calls).toEqual([[question],['Текст для копирования']]));
  expect(document.querySelector('.answer-metrics')?.textContent).toMatch(/^high · [0-9.]+ с$/);
  expect(screen.queryByRole('tooltip')).toBeNull();
 });

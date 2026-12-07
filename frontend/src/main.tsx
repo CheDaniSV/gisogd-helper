@@ -82,27 +82,116 @@ function ModelAnswer({message:m}:{message:Message}){
  return <div className="model-answer">
   <MarkdownAnswer text={m.paragraphs?.length?m.paragraphs.map(p=>p.text).join('\n\n'):m.answer||''}/>
   {m.paragraphs?.flatMap(p=>p.images||[]).filter(img=>safeUrl(img.url)).map((img,i)=><a className="answer-image" key={img.url+i} href={safeUrl(img.url)} target="_blank" rel="noreferrer"><img src={safeUrl(img.url)} alt={img.alt||'Иллюстрация из документации'} loading="lazy" referrerPolicy="no-referrer"/></a>)}
-  {<div className="answer-sources" aria-label="Источники ответа">{sources.length>0&&<span>Источники:</span>}{sources.map(s=><a key={s.source_url} href={safeUrl(s.source_url)} target="_blank" rel="noreferrer">{s.title}{s.heading&&s.heading!==s.title?` — ${s.heading}`:''}<ArrowUpRight size={14}/></a>)}</div>}
+  {sources.length>0&&<div className="answer-sources" aria-label="Источники ответа"><span>Источники:</span>{sources.map(s=><a key={s.source_url} href={safeUrl(s.source_url)} target="_blank" rel="noreferrer">{s.title}{s.heading&&s.heading!==s.title?` — ${s.heading}`:''}<ArrowUpRight size={14}/></a>)}</div>}
  </div>
 }
 
-function AnswerActions({message:m,retry,disabled}:{message:Message;retry?:()=>void;disabled:boolean}){
+function CopyButton({text,label}:{text:string;label:string}){
  const [copied,setCopied]=useState(false),[copyError,setCopyError]=useState(false);
- useEffect(()=>{setCopied(false);setCopyError(false)},[m.answer]);
+ useEffect(()=>{setCopied(false);setCopyError(false)},[text]);
  async function copy(){
   try{
-   if(navigator.clipboard?.writeText)await navigator.clipboard.writeText(m.answer||'');
-   else{const el=document.createElement('textarea');el.value=m.answer||'';el.style.position='fixed';el.style.opacity='0';document.body.appendChild(el);const focus=document.activeElement as HTMLElement|null;try{el.select();if(!document.execCommand('copy'))throw Error('copy failed')}finally{el.remove();focus?.focus()}}
+   if(navigator.clipboard?.writeText)await navigator.clipboard.writeText(text);
+   else{const el=document.createElement('textarea');el.value=text;el.style.position='fixed';el.style.opacity='0';document.body.appendChild(el);const focus=document.activeElement as HTMLElement|null;try{el.select();if(!document.execCommand('copy'))throw Error('copy failed')}finally{el.remove();focus?.focus()}}
    setCopied(true);setCopyError(false);
-  }catch{setCopyError(true)}
+  }catch{setCopied(false);setCopyError(true)}
  }
+ return <>
+  <button type="button" className="icon-button copy-button" aria-label={label} title={copied?'Скопировано':label} onClick={copy}>{copied?<Check size={12}/>:<Copy size={12}/>}</button>
+  {copyError&&<span className="copy-error" role="alert">Не удалось скопировать текст.</span>}
+ </>;
+}
+
+function AnswerActions({message:m,retry,disabled}:{message:Message;retry?:()=>void;disabled:boolean}){
  const stats=[m.reasoningEffort,m.elapsedMs!==undefined?(m.elapsedMs/1000).toFixed(1)+' с':null].filter(Boolean).join(' · ');
  return <div className="answer-actions">
   {retry&&<button className="icon-button regenerate" aria-label="Перегенерировать" title="Перегенерировать" disabled={disabled} onClick={retry}><RefreshCw size={10}/></button>}
-  {m.answer&&<button className="icon-button" aria-label="Скопировать ответ" title={copied?'Скопировано':'Скопировать ответ'} onClick={copy}>{copied?<Check size={12}/>:<Copy size={12}/>}</button>}
+  {m.answer&&<CopyButton text={m.answer} label="Скопировать ответ"/>}
   <span className="answer-metrics">{stats}</span>
-  {copyError&&<span role="alert">Не удалось скопировать текст.</span>}
  </div>
+}
+
+const questionExamples = [
+ 'Как загрузить координаты объекта из CSV?',
+ 'Как найти объект на карте?',
+ 'Как добавить слой на карту?',
+ 'Как выгрузить данные в SHP?',
+];
+
+function updateQuestionOverflow(field:HTMLTextAreaElement){
+ // Caret navigation can leave a few pixels of line spacing outside the viewport.
+ const edgeTolerance=4;
+ field.toggleAttribute('data-fade-top',field.scrollTop>edgeTolerance);
+ field.toggleAttribute('data-fade-bottom',field.scrollHeight-field.clientHeight-field.scrollTop>edgeTolerance);
+}
+
+function resizeQuestionInput(field:HTMLTextAreaElement){
+ const scrollTop=field.scrollTop;
+ field.style.height='auto';
+ field.style.height=`${field.scrollHeight}px`;
+ field.scrollTop=scrollTop;
+ updateQuestionOverflow(field);
+}
+
+function QuestionInput({ref,value,...props}:React.ComponentPropsWithoutRef<'textarea'> & {ref:React.RefObject<HTMLTextAreaElement|null>}){
+ const [placeholder,setPlaceholder]=useState(questionExamples[0]);
+ const isEmpty=value==='';
+
+ useLayoutEffect(()=>{
+  if(ref.current)resizeQuestionInput(ref.current);
+ },[ref,value]);
+
+ useEffect(()=>{
+  const field=ref.current;
+  if(!field||typeof ResizeObserver==='undefined')return;
+
+  let width=field.getBoundingClientRect().width;
+  const observer=new ResizeObserver(()=>{
+   const nextWidth=field.getBoundingClientRect().width;
+   if(nextWidth===width)return;
+   width=nextWidth;
+   resizeQuestionInput(field);
+  });
+  observer.observe(field,{box:'border-box'});
+  return ()=>observer.disconnect();
+ },[ref]);
+
+ useEffect(()=>{
+  if(!isEmpty)return;
+
+  const reducedMotion=matchMedia('(prefers-reduced-motion: reduce)');
+  let exampleIndex=0;
+  let typingTimer:number|undefined;
+
+  function showExample(){
+   window.clearInterval(typingTimer);
+   const example=questionExamples[exampleIndex];
+   if(reducedMotion.matches){
+    setPlaceholder(example);
+    return;
+   }
+
+   let length=1;
+   setPlaceholder(example.slice(0,length));
+   typingTimer=window.setInterval(()=>{
+    setPlaceholder(example.slice(0,++length));
+    if(length===example.length)window.clearInterval(typingTimer);
+   },25);
+  }
+
+  showExample();
+  const rotationTimer=window.setInterval(()=>{
+   exampleIndex=(exampleIndex+1)%questionExamples.length;
+   showExample();
+  },30000);
+
+  return ()=>{
+   window.clearInterval(typingTimer);
+   window.clearInterval(rotationTimer);
+  };
+ },[isEmpty]);
+
+ return <textarea {...props} ref={ref} value={value} placeholder={placeholder} onScroll={event=>updateQuestionOverflow(event.currentTarget)}/>;
 }
 
 export function App(){
@@ -160,6 +249,16 @@ export function App(){
   catch(e){if(version===imageReadVersion.current)setAttachmentError((e as Error).message)}
   finally{if(version===imageReadVersion.current)setReadingImage(false)}
  }
+ function pasteAttachment(event:React.ClipboardEvent<HTMLFormElement>){
+  if(busy)return;
+  const clipboard=event.clipboardData;
+  const image=Array.from(clipboard.files).find(file=>file.type.startsWith('image/'))
+   ?? Array.from(clipboard.items).find(item=>item.kind==='file'&&item.type.startsWith('image/'))?.getAsFile();
+  if(!image)return;
+
+  event.preventDefault();
+  void attach(image);
+ }
  async function send(text=draft,retry?:Message){
   if(!text.trim()||busy||readingImage)return;
   if(retry&&retry.id!==chat?.messages.at(-1)?.id)return;
@@ -209,7 +308,7 @@ export function App(){
     <section className="welcome"><div className="welcome-emblem"><BookOpen size={32} strokeWidth={1.6}/><span className="emblem-spark" aria-hidden="true">+</span></div><h1>Разберёмся в ГИСОГД</h1><p className="welcome-description">Задайте вопрос о работе в системе.<br/>Найдём нужную инструкцию в руководстве пользователя.</p><p className="welcome-privacy">История хранится в этом браузере; скриншоты не сохраняются.</p></section>
    </div>
    {hasMessages && <div ref={conversation} className="conversation chat-scroll">
-    <div className="messages">{chat!.messages.map(m=><section className="turn" key={m.id}><div className="question"><span>Вы</span><p>{m.question}</p>{m.attachmentName&&<small>Скриншот: {m.attachmentName} · для повторного запроса прикрепите заново</small>}</div><div className="response"><div className="response-title"><span className="mini-emblem"><BookOpen size={17}/></span>{m.mode==='documentation'?'Материалы документации':'Помощник ГИСОГД'}</div>{busy&&pending===m.id&&!m.answer?<div role="status" className="loading"><RefreshCw size={17}/>Ищем документацию и готовим ответ…</div>:m.error?<>{m.answer&&<ModelAnswer message={m}/>}<div className="error" role="alert">{m.error}</div></>:m.answer!==undefined?<ModelAnswer message={m}/>:<ModelAnswer message={{...m,answer:m.results.length?'Найдены разделы документации.':'В текущем индексе ничего не найдено. Попробуйте другое название функции.'}}/>}{<AnswerActions message={m} retry={m.id===chat!.messages.at(-1)?.id?()=>send(m.question,m):undefined} disabled={busy||readingImage}/>}</div></section>)}</div>
+    <div className="messages">{chat!.messages.map(m=><section className="turn" key={m.id}><div className="question"><span>Вы</span><div className="question-message"><CopyButton text={m.question} label="Скопировать сообщение"/><p>{m.question}</p></div>{m.attachmentName&&<small>Скриншот: {m.attachmentName} · для повторного запроса прикрепите заново</small>}</div><div className="response"><div className="response-title"><span className="mini-emblem"><BookOpen size={17}/></span>{m.mode==='documentation'?'Материалы документации':'Помощник ГИСОГД'}</div>{busy&&pending===m.id&&!m.answer?<div role="status" className="loading"><RefreshCw size={17}/>Ищем документацию и готовим ответ…</div>:m.error?<>{m.answer&&<ModelAnswer message={m}/>}<div className="error" role="alert">{m.error}</div></>:m.answer!==undefined?<ModelAnswer message={m}/>:<ModelAnswer message={{...m,answer:m.results.length?'Найдены разделы документации.':'В текущем индексе ничего не найдено. Попробуйте другое название функции.'}}/>}{<AnswerActions message={m} retry={m.id===chat!.messages.at(-1)?.id?()=>send(m.question,m):undefined} disabled={busy||readingImage}/>}</div></section>)}</div>
    </div>}
   </div>
   <div className="composer-wrap">
@@ -218,7 +317,7 @@ export function App(){
      <div className="model-notice" role="status">{online===false?<span className="unavailable">Сервер недоступен</span>:['unavailable','unconfigured'].includes(modelState)?<><span className="unavailable">Модель недоступна</span>{' · Поиск по документации'}{indexNotice(publicIndex)?' · '+indexNotice(publicIndex):''}</>:indexNotice(publicIndex)||'Qwen · Ответы по документации'}</div>
     </div>
    </div>
-   {attachmentError&&<p className="error" role="alert">{attachmentError}</p>}{attachment&&<div className="attachment-preview"><img src={attachment.data} alt="Прикреплённый скриншот"/><span>{attachment.name}</span><button className="icon-button" aria-label="Убрать скриншот" onClick={clearAttachment}><X size={16}/></button></div>}<form className="composer" onSubmit={e=>{e.preventDefault();send()}}><textarea ref={input} aria-label="Вопрос по документации" placeholder="Например, как загрузить координаты объекта из CSV?" maxLength={4000} rows={2} value={draft} onChange={e=>setDraft(e.target.value)} onKeyDown={e=>{if(e.key==='Enter'&&!e.shiftKey&&!e.nativeEvent.isComposing){e.preventDefault();send()}}}/><div className="composer-actions"><input ref={fileInput} className="file-input" type="file" accept="image/png,image/jpeg,image/webp" aria-label="Скриншот" onChange={e=>{attach(e.target.files?.[0]);e.target.value=''}}/><button type="button" className="attachment-button" aria-label="Прикрепить скриншот" title={readingImage?'Читаем файл…':'Прикрепить скриншот'} disabled={busy||readingImage} onClick={()=>fileInput.current?.click()}>{readingImage?<RefreshCw size={19}/>:<Paperclip size={19}/>}</button><button className="send" aria-label="Отправить вопрос" disabled={!draft.trim()||busy||readingImage}><ArrowUp size={21}/></button></div></form>{storageError&&<p className="error" role="alert">История не сохранена: хранилище браузера заполнено.</p>}</div>
+   {attachmentError&&<p className="error" role="alert">{attachmentError}</p>}{attachment&&<div className="attachment-preview"><img src={attachment.data} alt="Прикреплённый скриншот"/><span>{attachment.name}</span><button className="icon-button" aria-label="Убрать скриншот" onClick={clearAttachment}><X size={16}/></button></div>}<form className="composer" onPaste={pasteAttachment} onSubmit={e=>{e.preventDefault();send()}}><QuestionInput ref={input} aria-label="Вопрос по документации" maxLength={4000} rows={2} value={draft} onChange={e=>setDraft(e.target.value)} onKeyDown={e=>{if(e.key==='Enter'&&!e.shiftKey&&!e.nativeEvent.isComposing){e.preventDefault();send()}}}/><div className="composer-actions"><input ref={fileInput} className="file-input" type="file" accept="image/png,image/jpeg,image/webp" aria-label="Скриншот" onChange={e=>{attach(e.target.files?.[0]);e.target.value=''}}/><button type="button" className="attachment-button" aria-label="Прикрепить скриншот" title={readingImage?'Читаем файл…':'Прикрепить скриншот (или Ctrl+V в поле вопроса)'} disabled={busy||readingImage} onClick={()=>fileInput.current?.click()}>{readingImage?<RefreshCw size={19}/>:<Paperclip size={19}/>}</button><button className="send" aria-label="Отправить вопрос" disabled={!draft.trim()||busy||readingImage}><ArrowUp size={21}/></button></div></form>{storageError&&<p className="error" role="alert">История не сохранена: хранилище браузера заполнено.</p>}</div>
  </main>
  <dialog ref={dialog} onCancel={()=>setSettings(false)} onClick={e=>{if(e.target===dialog.current)setSettings(false)}} aria-labelledby="settings-title"><div className="modal-header"><div><span className="eyebrow">ПАРАМЕТРЫ ПОМОЩНИКА</span><h2 id="settings-title">Настройки</h2></div><button className="icon-button" aria-label="Закрыть настройки" onClick={()=>setSettings(false)}><X size={21}/></button></div><div className="modal-content">
  <section aria-labelledby="model-settings-title"><h3 id="model-settings-title">Модель</h3>
