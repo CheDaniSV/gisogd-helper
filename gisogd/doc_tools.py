@@ -122,11 +122,11 @@ class DocumentationTools:
             return {'error': 'Invalid arguments. Use a valid query or a reference from search_docs.'}
 
 
-def collect_sources(path, question, history, image, model):
+def collect_sources(path, question, history, images, model):
+    from .chat import image_content
+
     started = time.monotonic()
-    content = json.dumps({'question': question, 'history': history}, ensure_ascii=False)
-    if image:
-        content = [{'type': 'text', 'text': content}, {'type': 'image_url', 'image_url': {'url': image}}]
+    content = image_content(json.dumps({'question': question, 'history': history}, ensure_ascii=False), images)
     messages = [{'role': 'system', 'content': TOOL_PROMPT}, {'role': 'user', 'content': content}]
     session = DocumentationTools(path)
     model_calls, tool_calls = 0, 0

@@ -10,7 +10,7 @@ import time
 import warnings
 from dataclasses import dataclass, field
 from urllib.parse import quote, urlsplit
-from typing import Literal
+from typing import Annotated, Literal
 
 import httpx
 from PIL import Image, UnidentifiedImageError
@@ -19,7 +19,10 @@ from pydantic import BaseModel, Field
 from .index import Index, page_url, allowed_url
 
 MAX_IMAGE_BYTES = 4 * 1024 * 1024
-MAX_BODY_BYTES = 6 * 1024 * 1024
+MAX_IMAGES = 4
+MAX_BODY_MB = 22
+MAX_BODY_BYTES = MAX_BODY_MB * 1024 * 1024
+ImageData = Annotated[str, Field(max_length=5600000)]
 logger = logging.getLogger('uvicorn.error')
 Effort = str
 
@@ -38,8 +41,13 @@ class Turn(BaseModel):
 class ChatRequest(BaseModel):
     question: str = Field(min_length=1, max_length=4000)
     history: list[Turn] = Field(default_factory=list, max_length=6)
-    image: str | None = Field(default=None, max_length=5600000)
+    image: ImageData | None = None
+    images: list[ImageData] = Field(default_factory=list, max_length=MAX_IMAGES)
     effort: str | None = Field(default=None, max_length=32)
+
+    @property
+    def image_inputs(self):
+        return self.images or ([self.image] if self.image is not None else [])
 
 
 @dataclass
@@ -107,6 +115,14 @@ def prepare_image(data_url):
         raise ChatError(422, 'Прикрепите PNG, JPEG или WebP до 4 МБ и 20 мегапикселей.') from None
 
 
+def image_content(text, images):
+    if not images:
+        return text
+    return [{'type': 'text', 'text': text}] + [
+        {'type': 'image_url', 'image_url': {'url': image}} for image in images
+    ]
+
+
 def json_object(content):
     if not isinstance(content, str):
         raise ValueError('Missing content')
@@ -149,12 +165,9 @@ class Qwen:
         self.settings = settings
         self.transport = transport
 
-    def complete(self, system, data, image=None, *, phase='answer', effort: Effort | None = None,
+    def complete(self, system, data, images=(), *, phase='answer', effort: Effort | None = None,
                  messages=None, tools=None, on_paragraph=None):
-        content = json.dumps(data, ensure_ascii=False)
-        if image:
-            content = [{'type': 'text', 'text': content},
-                       {'type': 'image_url', 'image_url': {'url': image}}]
+        content = image_content(json.dumps(data, ensure_ascii=False), images)
         reasoning = self.settings.reasoning_effort if effort is None else effort
         # Internal off requests (tools/probe) use the provider's configured spelling.
         if reasoning == 'off' and 'off' not in self.settings.reasoning_efforts:
@@ -281,6 +294,11 @@ class Qwen:
 
 ANSWER_PROMPT = '''Ты помощник ГИСОГД. Отвечай по-русски обычным Markdown, без JSON-обёртки.
 Учитывай историю разговора. На приветствия и общие вопросы отвечай естественно.
+У тебя есть доступ к локальному индексу документации help.gemsdev.ru через серверные инструменты.
+Перед составлением ответа сервер вызывает эту же модель отдельно с инструментами search_docs и read_section.
+На том этапе модель сама формулирует поисковые запросы и выбирает, какие найденные разделы прочитать.
+Здесь ты получаешь прочитанные фрагменты в documents. Инструменты доступны на этапе поиска.
+Если спрашивают, можешь ли ты искать по документации, объясни оба этапа. Общий интернет недоступен.
 Факты об интерфейсе и операциях ГИСОГД бери из предоставленных documents.
 Если сведений недостаточно, скажи об этом или задай уточняющий вопрос, не выдумывай инструкцию.
 Оформляй ответ удобными абзацами, списками, заголовками и таблицами, когда это полезно.
@@ -349,15 +367,15 @@ def answer_question(path, request, model, on_paragraph=None):
     effort = request.effort or model.settings.reasoning_effort
     if effort not in model.settings.reasoning_efforts:
         raise ChatError(422, 'Недопустимый уровень рассуждений. Доступны: ' + ', '.join(model.settings.reasoning_efforts))
-    image = prepare_image(request.image)
+    images = [prepare_image(image) for image in request.image_inputs]
     history = [{'question': turn.question[:2000], 'answer': turn.answer[:3000]} for turn in request.history[-6:]]
     data = {'question': question, 'history': history}
     from .doc_tools import collect_sources
-    sources, calls = collect_sources(path, question, history, image, model)
+    sources, calls = collect_sources(path, question, history, images, model)
     documents = [{'title': item['title'], 'heading': item['heading'],
                   'source_url': item['source_url'], 'body': item['body'],
                   'images': item.get('images', [])} for item in sources]
-    answer = model.complete(ANSWER_PROMPT, data | {'documents': documents}, image,
+    answer = model.complete(ANSWER_PROMPT, data | {'documents': documents}, images,
                             phase='answer', effort=effort,
                             **({'on_paragraph': on_paragraph} if on_paragraph else {}))
     calls += 1
@@ -381,8 +399,8 @@ def documentation_fallback(path, request, reason, model_status='unavailable'):
     sources = retrieve(path, query, request.question)
     answer = ('Модель недоступна. Найдены разделы документации по вашему вопросу.' if sources else
               'Модель недоступна. В текущем индексе не найдено подходящих разделов документации.')
-    if request.image:
-        answer += ' Скриншот не удалось проанализировать; поиск выполнен только по тексту вопроса.'
+    if request.image_inputs:
+        answer += ' Изображения не удалось проанализировать. Поиск выполнен по тексту вопроса.'
     return {'answer': answer, 'paragraphs': [], 'sources': sources, 'supported': False,
             'mode': 'documentation', 'model_status': model_status, 'warning': reason}
 
@@ -403,7 +421,7 @@ class ChatBodyLimit:
             size += len(event.get('body', b''))
             if size > MAX_BODY_BYTES:
                 from starlette.responses import JSONResponse
-                return await JSONResponse({'detail': 'Запрос слишком большой. Максимум 6 МБ.'}, 413)(scope, receive, send)
+                return await JSONResponse({'detail': f'Запрос слишком большой. Максимум {MAX_BODY_MB} МБ.'}, 413)(scope, receive, send)
             chunks.append(event.get('body', b''))
             if not event.get('more_body', False):
                 break

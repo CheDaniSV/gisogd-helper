@@ -10,7 +10,7 @@ from fastapi.testclient import TestClient
 from PIL import Image
 
 from gisogd.api import create_app
-from gisogd.chat import MAX_BODY_BYTES, ModelSettings, Qwen
+from gisogd.chat import MAX_BODY_BYTES, ChatRequest, ModelSettings, Qwen, answer_question
 from gisogd.index import Index
 
 
@@ -110,6 +110,24 @@ class ChatTests(unittest.TestCase):
                 response = client.post('/api/chat', json={'question': 'Импорт', 'image': invalid})
                 self.assertEqual(response.status_code, 422)
         self.assertEqual(len(self.calls), 4)
+
+    def test_multiple_images_are_normalized_and_sent_in_both_stages(self):
+        inputs = []
+        for color in ('red', 'blue'):
+            output = io.BytesIO()
+            Image.new('RGB', (12, 12), color).save(output, 'PNG')
+            inputs.append('data:image/png;base64,' + base64.b64encode(output.getvalue()).decode())
+        model = Qwen(self.settings, httpx.MockTransport(self.transport))
+        request = ChatRequest(question='Импорт CSV', images=inputs)
+        result = answer_question(self.path, request, model)
+        self.assertEqual(result['answer'], self.answer)
+        for call in self.calls:
+            parts = call['messages'][1]['content']
+            images = [part['image_url']['url'] for part in parts if part['type'] == 'image_url']
+            self.assertEqual(len(images), 2)
+            self.assertNotEqual(images[0], images[1])
+            self.assertTrue(all(image.startswith('data:image/jpeg;base64,') for image in images))
+        self.assertIn('search_docs и read_section', self.calls[-1]['messages'][0]['content'])
 
     def test_no_key_limits_and_invalid_request_never_call_model(self):
         with self.client(settings=ModelSettings(self.settings.base_url, self.settings.model, '')) as client:

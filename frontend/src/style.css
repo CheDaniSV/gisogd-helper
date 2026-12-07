@@ -90,8 +90,15 @@ dialog::-webkit-scrollbar{display:none}
 
 .model-answer p{white-space:normal}
 .model-answer img{max-width:100%;max-height:480px;object-fit:contain;vertical-align:middle;border-radius:6px}
-.model-answer p:has(> .image-frame:only-child){margin-top:14px}
-.model-answer p > .image-frame:only-child{display:grid;width:fit-content}
+.model-answer p:has(> :is(.image-frame,.answer-image-button):only-child){margin-top:14px}
+.model-answer p > :is(.image-frame,.answer-image-button):only-child{display:grid;width:fit-content}
+.answer-image-button {
+ padding: 0;
+ max-width: 100%;
+ line-height: 0;
+ vertical-align: middle;
+ cursor: zoom-in;
+}
 .model-answer ul,.model-answer ol{padding-left:24px;line-height:1.75;font-size:14px}
 .model-answer pre{overflow:auto;padding:14px;border:1px solid var(--line);border-radius:8px;background:var(--panel)}
 .model-answer code{font-size:12px;white-space:pre-wrap;overflow-wrap:anywhere}
@@ -139,11 +146,18 @@ dialog::-webkit-scrollbar{display:none}
 .attachment-thumbnail .image-frame { width: 100%; height: 100%; }
 .attachment-thumbnail img { width: 100%; height: 100%; object-fit: contain; }
 .question-message:has(+ .sent-attachment) { margin-bottom: 6px; }
-.sent-attachment { margin-bottom: 20px; }
-.attachment-dialog { width: fit-content; }
-.attachment-view { display: grid; justify-items: end; gap: 8px; padding: 12px; }
-.attachment-view img { display: block; max-width: 100%; max-height: 75dvh; object-fit: contain; }
-.attachment-view .image-frame:not([data-image-state="ready"]) { min-width: 120px; min-height: 80px; }
+.sent-attachment,.attachment-preview { display: flex; flex-wrap: wrap; gap: 8px; }
+.sent-attachment { justify-content: flex-end; margin-bottom: 20px; }
+.attachment-item { display: flex; align-items: center; gap: 2px; }
+.attachment-dialog { width: min(1050px, calc(100vw - 28px)); }
+.attachment-view { display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px; padding: 12px; }
+.image-viewer-toolbar { display: flex; align-items: center; gap: 4px; }
+.image-viewer-close { margin-left: auto; }
+.image-zoom-level { min-width: 54px; padding: 6px; border-radius: 6px; font-size: 13px; }
+.image-zoom-level:hover { background: var(--hover); }
+.image-viewer-viewport { height: min(72dvh, 760px); overflow: auto; background: var(--panel); border-radius: 6px; }
+.image-viewer-canvas .image-frame { display: grid; width: 100%; height: 100%; }
+.image-viewer-canvas img { display: block; width: 100%; height: 100%; object-fit: contain; }
 
 .loading-pixels {
  display: grid;

@@ -119,34 +119,41 @@ test('follow-up sends bounded history only from the active chat without authoriz
  expect(JSON.parse(String(last?.[1]?.body)).history).toEqual([]);
 });
 
-test('sent screenshots can be reopened in the current tab without storing image data',async()=>{
+test('multiple screenshots can be removed or reopened without storing image data',async()=>{
  const view=render(<App/>);
  const file=new File(['image bytes'],'screen.png',{type:'image/png'});
- fireEvent.change(screen.getByLabelText('Скриншот'),{target:{files:[file]}});
+ const secondFile=new File(['second image'],'second.png',{type:'image/png'});
+ const removedFile=new File(['removed image'],'removed.png',{type:'image/png'});
+ fireEvent.change(screen.getByLabelText('Скриншот'),{target:{files:[file,secondFile,removedFile]}});
  expect(screen.getByRole('status',{name:'Загружаем скриншот'})).toBeTruthy();
- const preview=await screen.findByAltText('Прикреплённый скриншот');
+ const previews=await screen.findAllByAltText('Прикреплённый скриншот');
+ expect(previews).toHaveLength(3);
+ const [preview]=previews;
  expect(preview.parentElement?.querySelector('.image-placeholder')).toBeTruthy();
  fireEvent.load(preview);
  expect(preview.parentElement?.querySelector('.image-placeholder')).toBeNull();
+ fireEvent.click(screen.getAllByRole('button',{name:'Убрать скриншот'})[2]);
  fireEvent.change(screen.getByRole('textbox',{name:'Вопрос по документации'}),{target:{value:'Что за ошибка?'}});
  fireEvent.click(screen.getByRole('button',{name:'Отправить вопрос'}));
  await screen.findByText(/В текущем индексе ничего/);
  const call=vi.mocked(fetch).mock.calls.find(c=>c[0]==='/api/chat/stream');
- expect(JSON.parse(String(call?.[1]?.body)).image).toMatch(/^data:image\/png;base64,/);
+ const images=JSON.parse(String(call?.[1]?.body)).images;
+ expect(images).toEqual(['data:image/png;base64,aW1hZ2UgYnl0ZXM=','data:image/png;base64,c2Vjb25kIGltYWdl']);
  expect(localStorage.getItem('gisogd-chats')).not.toContain('base64');
  expect(screen.queryByRole('button',{name:'Убрать скриншот'})).toBeNull();
- const thumbnail=screen.getByRole('button',{name:'Открыть скриншот'});
+ const [thumbnail,secondThumbnail]=screen.getAllByRole('button',{name:'Открыть скриншот'});
+ expect(secondThumbnail.title).toBe('second.png');
  expect(thumbnail.getAttribute('title')).toBe('screen.png');
  expect(screen.queryByText('screen.png')).toBeNull();
  fireEvent.click(thumbnail);
- expect(screen.getByRole('dialog',{name:'Просмотр скриншота'})).toBeTruthy();
- expect(screen.getByAltText('Скриншот в полном размере').getAttribute('src')).toBe(JSON.parse(String(call?.[1]?.body)).image);
- fireEvent.click(screen.getByRole('button',{name:'Закрыть скриншот'}));
- expect(screen.queryByRole('dialog',{name:'Просмотр скриншота'})).toBeNull();
+ expect(screen.getByRole('dialog',{name:'Просмотр изображения'})).toBeTruthy();
+ expect(screen.getByAltText('Скриншот в полном размере').getAttribute('src')).toBe(images[0]);
+ fireEvent.click(screen.getByRole('button',{name:'Закрыть изображение'}));
+ expect(screen.queryByRole('dialog',{name:'Просмотр изображения'})).toBeNull();
  view.unmount();
  render(<App/>);
  fireEvent.click(screen.getByRole('button',{name:'Что за ошибка?'}));
- expect(screen.getByText('Скриншот недоступен после перезагрузки')).toBeTruthy();
+ expect(screen.getByText('Вложения недоступны после перезагрузки')).toBeTruthy();
  expect(screen.queryByRole('button',{name:'Открыть скриншот'})).toBeNull();
 });
 
@@ -169,7 +176,7 @@ test('pasting an image attaches it while text paste keeps its default behavior',
  const call=vi.mocked(fetch).mock.calls.find(([url])=>url==='/api/chat/stream');
  expect(JSON.parse(String(call?.[1]?.body))).toMatchObject({
   question:'Где находится объект?',
-  image:expect.stringMatching(/^data:image\/png;base64,/),
+  images:[expect.stringMatching(/^data:image\/png;base64,/)],
  });
 });
 
@@ -392,4 +399,21 @@ test('Markdown does not execute HTML or javascript URLs',()=>{
  expect(container.querySelector('script')).toBeNull();
  expect(container.querySelector('[href^="javascript:"]')).toBeNull();
  expect(container.querySelector('[src^="javascript:"]')).toBeNull();
+});
+
+test('an image in a model answer opens in the viewer and can be zoomed',async()=>{
+ const src='https://help.gemsdev.ru/user/_images/example.png';
+ vi.mocked(fetch).mockImplementation(url=>response(String(url).includes('/chat')?{
+  answer:`[![Пример экрана](${src})](${src})`,paragraphs:[],sources:[],supported:true,
+ }:{status:'ok'}));
+ render(<App/>);
+ fireEvent.change(screen.getByRole('textbox',{name:'Вопрос по документации'}),{target:{value:'Где находится объект?'}});
+ fireEvent.click(screen.getByRole('button',{name:'Отправить вопрос'}));
+ fireEvent.click(await screen.findByRole('button',{name:'Открыть изображение: Пример экрана'}));
+ const dialog=screen.getByRole('dialog',{name:'Просмотр изображения'});
+ expect(dialog.querySelector('img')?.src).toBe(src);
+ fireEvent.click(screen.getByRole('button',{name:'Приблизить'}));
+ expect(dialog.querySelector<HTMLElement>('.image-viewer-canvas')?.style.width).toBe('150%');
+ fireEvent.click(screen.getByRole('button',{name:'Уменьшить'}));
+ expect(dialog.querySelector<HTMLElement>('.image-viewer-canvas')?.style.width).toBe('100%');
 });

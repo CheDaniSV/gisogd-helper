@@ -197,11 +197,11 @@ def create_app(db_path=None, admin_token=None, schedule=True, runner=crawl, mode
                 chat_slots.release()
         except ChatError as exc:
             if exc.status in (502, 503, 504):
-                if body.image:
-                    try:
-                        prepare_image(body.image)
-                    except ChatError as image_error:
-                        raise HTTPException(image_error.status, image_error.message) from None
+                try:
+                    for image in body.image_inputs:
+                        prepare_image(image)
+                except ChatError as image_error:
+                    raise HTTPException(image_error.status, image_error.message) from None
                 status = 'unconfigured' if not settings.api_key else exc.model_status
                 record_model(status)
                 import logging

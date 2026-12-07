@@ -13,8 +13,10 @@ import './style.css';
 
 type Source={id?:number;title:string;heading:string;body:string;source_url:string;images:{url:string;alt:string}[]};
 type Paragraph={text:string;images?:{url:string;alt:string}[];citations:{source_id:number;quote:string}[]};
-type Attachment={name:string;data:string};
-type Message={id:string;question:string;results:Source[];answer?:string;paragraphs?:Paragraph[];supported?:boolean;attachmentName?:string;attachment?:Attachment;mode?:string;error?:string;elapsedMs?:number;reasoningEffort?:string};
+type Attachment={id:string;name:string;data:string};
+type ViewableImage={src:string;alt:string};
+type Message={id:string;question:string;results:Source[];answer?:string;paragraphs?:Paragraph[];supported?:boolean;attachmentName?:string;attachmentNames?:string[];attachments?:Attachment[];mode?:string;error?:string;elapsedMs?:number;reasoningEffort?:string};
+const maxAttachments=4;
 type Effort=string;
 type PublicIndex={state:string;pages:number;last_success_at:string|null;last_checked_at:string|null;last_run_at:string|null;checked:number|null};
 type Chat={id:string;title:string;messages:Message[]};
@@ -92,21 +94,68 @@ function AttachmentThumbnail({attachment,onOpen}:{attachment:Attachment;onOpen:(
  </button>;
 }
 
-export function MarkdownAnswer({text}:{text:string}){
- return <ReactMarkdown remarkPlugins={[remarkGfm]} skipHtml components={{
-  a:({node,...props})=><a {...props} target="_blank" rel="noopener noreferrer"/>,
-  img:({node,src,...props})=>src?<ImageFrame key={src} {...props} src={src} loading="lazy" referrerPolicy="no-referrer"/>:null,
-  table:({node,...props})=><div className="markdown-table"><table {...props}/></div>
- }}>{text}</ReactMarkdown>
+function AnswerImage({onOpen,...props}:React.ComponentPropsWithoutRef<'img'> & {onOpen?:()=>void}){
+ const image=<ImageFrame {...props} loading="lazy" referrerPolicy="no-referrer"/>;
+ return onOpen?<button type="button" className="answer-image-button" aria-label={props.alt?`Открыть изображение: ${props.alt}`:'Открыть изображение'} onClick={onOpen}>{image}</button>:image;
 }
 
-function ModelAnswer({message:m}:{message:Message}){
+export const MarkdownAnswer=React.memo(function MarkdownAnswer({text,onOpenImage}:{text:string;onOpenImage?:(image:ViewableImage)=>void}){
+ return <ReactMarkdown remarkPlugins={[remarkGfm]} skipHtml components={{
+  a:({node,children,...props})=>onOpenImage&&node?.children.some(child=>child.type==='element'&&child.tagName==='img')
+   ?<>{children}</>:<a {...props} target="_blank" rel="noopener noreferrer">{children}</a>,
+  img:({node,src,alt,...props})=>src?<AnswerImage key={src} {...props} src={src} alt={alt} onOpen={onOpenImage?()=>onOpenImage({src,alt:alt||'Изображение из ответа'}):undefined}/>:null,
+  table:({node,...props})=><div className="markdown-table"><table {...props}/></div>
+ }}>{text}</ReactMarkdown>
+});
+
+function ModelAnswer({message:m,onOpenImage}:{message:Message;onOpenImage:(image:ViewableImage)=>void}){
  const sources=m.results.filter((s,i,all)=>safeUrl(s.source_url)&&all.findIndex(other=>safeUrl(other.source_url)===safeUrl(s.source_url))===i);
  return <div className="model-answer">
-  <MarkdownAnswer text={m.paragraphs?.length?m.paragraphs.map(p=>p.text).join('\n\n'):m.answer||''}/>
-  {m.paragraphs?.flatMap(p=>p.images||[]).filter(img=>safeUrl(img.url)).map((img,i)=><a className="answer-image" key={img.url+i} href={safeUrl(img.url)} target="_blank" rel="noreferrer"><ImageFrame src={safeUrl(img.url)} alt={img.alt||'Иллюстрация из документации'} loading="lazy" referrerPolicy="no-referrer"/></a>)}
+  <MarkdownAnswer text={m.paragraphs?.length?m.paragraphs.map(p=>p.text).join('\n\n'):m.answer||''} onOpenImage={onOpenImage}/>
+  {m.paragraphs?.flatMap(p=>p.images||[]).map((img,i)=>{
+   const src=safeUrl(img.url);
+   const alt=img.alt||'Иллюстрация из документации';
+   return src&&<div className="answer-image" key={src+i}><AnswerImage src={src} alt={alt} onOpen={()=>onOpenImage({src,alt})}/></div>;
+  })}
   {sources.length>0&&<div className="answer-sources" aria-label="Источники ответа"><span>Источники:</span>{sources.map(s=><a key={s.source_url} href={safeUrl(s.source_url)} target="_blank" rel="noreferrer">{s.title}{s.heading&&s.heading!==s.title?` — ${s.heading}`:''}<ArrowUpRight size={14}/></a>)}</div>}
  </div>
+}
+
+function ImageViewer({image,onClose}:{image:ViewableImage;onClose:()=>void}){
+ const dialog=useRef<HTMLDialogElement>(null);
+ const [zoom,setZoom]=useState(1);
+ const viewport=useRef<HTMLDivElement>(null);
+
+ useLayoutEffect(()=>{
+  const element=dialog.current;
+  element?.showModal();
+  return ()=>element?.close();
+ },[]);
+
+ function changeZoom(nextZoom:number){
+  setZoom(nextZoom);
+  if(nextZoom===1&&viewport.current){
+   viewport.current.scrollTop=0;
+   viewport.current.scrollLeft=0;
+  }
+ }
+
+ return <dialog ref={dialog} className="attachment-dialog" aria-label="Просмотр изображения"
+  onCancel={event=>{event.preventDefault();onClose()}} onClick={event=>{if(event.target===event.currentTarget)onClose()}}>
+  <div className="attachment-view">
+   <div className="image-viewer-toolbar">
+    <button type="button" className="icon-button" aria-label="Уменьшить" disabled={zoom===1} onClick={()=>changeZoom(zoom-.5)}>−</button>
+    <button type="button" className="image-zoom-level" aria-label={`Сбросить масштаб, сейчас ${zoom*100}%`} onClick={()=>changeZoom(1)}>{zoom*100}%</button>
+    <button type="button" className="icon-button" aria-label="Приблизить" disabled={zoom===3} onClick={()=>changeZoom(zoom+.5)}>+</button>
+    <button type="button" className="icon-button image-viewer-close" aria-label="Закрыть изображение" onClick={onClose}><X size={21}/></button>
+   </div>
+   <div ref={viewport} className="image-viewer-viewport" tabIndex={0} aria-label="Изображение с прокруткой">
+    <div className="image-viewer-canvas" style={{width:`${zoom*100}%`,height:`${zoom*100}%`}}>
+     <ImageFrame src={image.src} alt={image.alt} referrerPolicy="no-referrer"/>
+    </div>
+   </div>
+  </div>
+ </dialog>;
 }
 
 function CopyButton({text,label}:{text:string;label:string}){
@@ -244,9 +293,8 @@ export function App(){
  const [collapsed,setCollapsed]=useState(()=>{try{return localStorage.getItem('gisogd-sidebar-collapsed')==='true'}catch{return false}});
  const [pending,setPending]=useState<{id:string;pattern:number}|null>(null);
  const lastLoadingPattern=useRef<number|null>(null);
- const [attachment,setAttachment]=useState<Attachment|null>(null),[attachmentError,setAttachmentError]=useState(''),[readingImage,setReadingImage]=useState(false);
- const [viewedAttachment,setViewedAttachment]=useState<Attachment|null>(null);
- const attachmentDialog=useRef<HTMLDialogElement>(null);
+ const [attachments,setAttachments]=useState<Attachment[]>([]),[attachmentError,setAttachmentError]=useState(''),[readingImage,setReadingImage]=useState(false);
+ const [viewedImage,setViewedImage]=useState<ViewableImage|null>(null);
  const fileInput=useRef<HTMLInputElement>(null), imageReadVersion=useRef(0);
  const [modelState,setModelState]=useState('unverified');
  const [publicIndex,setPublicIndex]=useState<PublicIndex|null>(null);
@@ -265,13 +313,9 @@ export function App(){
  useEffect(()=>{document.documentElement.dataset.theme=theme;try{localStorage.setItem('gisogd-theme',theme)}catch{}},[theme]);
  useEffect(()=>{
   if(busy)return;
-  const history=chats.slice(0,40).map(chat=>({...chat,messages:chat.messages.map(({attachment,...message})=>message)}));
+  const history=chats.slice(0,40).map(chat=>({...chat,messages:chat.messages.map(({attachments,...message})=>message)}));
   try{localStorage.setItem('gisogd-chats',JSON.stringify(history));setStorageError(false)}catch{setStorageError(true)}
  },[chats,busy]);
- useEffect(()=>{
-  if(viewedAttachment)attachmentDialog.current?.showModal();
-  else attachmentDialog.current?.close();
- },[viewedAttachment]);
  useEffect(()=>{let mounted=true;const check=()=>request('/api/health').then(data=>{if(mounted){setOnline(true);if(data.model?.status)setModelState(data.model.status);if(data.index)setPublicIndex(data.index);if(Array.isArray(data.model?.reasoning_efforts)){const options=data.model.reasoning_efforts;setEffortOptions(options);setDefaultEffort(data.model.default_reasoning_effort);setEffort(current=>options.includes(current)?current:'')}}}).catch(()=>{if(mounted)setOnline(false)});check();const timer=setInterval(check,10000);return()=>{mounted=false;clearInterval(timer);abort.current?.abort();testAbort.current?.abort()}},[]);
  useLayoutEffect(()=>{
   // Reveal the latest turn on navigation or submit, then let the reader scroll.
@@ -293,39 +337,59 @@ export function App(){
   catch(e){setTestError((e as Error).name==='AbortError'?'Время проверки истекло.':(e as Error).message);request('/api/health').then(data=>{if(data.model?.status)setModelState(data.model.status)}).catch(()=>setOnline(false))}
   finally{clearTimeout(timer);setTestBusy(false)}
  }
- function clearAttachment(){imageReadVersion.current++;setAttachment(null);setAttachmentError('');setReadingImage(false)}
+ function clearAttachment(){imageReadVersion.current++;setAttachments([]);setAttachmentError('');setReadingImage(false)}
  function newChat(){setActive(null);setDraft('');clearAttachment();setMobile(false);input.current?.focus()}
- async function attach(file?:File){
-  if(!file)return;
-  const version=++imageReadVersion.current;setAttachment(null);setAttachmentError('');setReadingImage(false);
-  if(!['image/png','image/jpeg','image/webp'].includes(file.type)||file.size>4*1024*1024){setAttachmentError('Выберите PNG, JPEG или WebP до 4 МБ.');return}
+ function thumbnails(images:Attachment[],remove=false){
+  return images.map(image=><div className="attachment-item" key={image.id}>
+   <AttachmentThumbnail attachment={image} onOpen={()=>setViewedImage({src:image.data,alt:'Скриншот в полном размере'})}/>
+   {remove&&<button type="button" className="icon-button" aria-label="Убрать скриншот" onClick={()=>{setAttachments(current=>current.filter(item=>item.id!==image.id));setAttachmentError('')}}><X size={16}/></button>}
+  </div>);
+ }
+ async function attach(files:File[]){
+  if(!files.length||busy||readingImage)return;
+  if(attachments.length+files.length>maxAttachments){setAttachmentError(`Можно прикрепить до ${maxAttachments} скриншотов.`);return}
+  if(files.some(file=>!['image/png','image/jpeg','image/webp'].includes(file.type)||file.size>4*1024*1024)){setAttachmentError('Выберите PNG, JPEG или WebP до 4 МБ на файл.');return}
+  const version=++imageReadVersion.current;
+  setAttachmentError('');
   setReadingImage(true);
-  try{const data=await new Promise<string>((resolve,reject)=>{const reader=new FileReader();reader.onload=()=>resolve(String(reader.result));reader.onerror=()=>reject(Error('Не удалось прочитать изображение.'));reader.readAsDataURL(file)});if(version===imageReadVersion.current)setAttachment({name:file.name,data})}
+  try{
+   const added=await Promise.all(files.map(file=>new Promise<Attachment>((resolve,reject)=>{
+    const reader=new FileReader();
+    reader.onload=()=>resolve({id:id(),name:file.name,data:String(reader.result)});
+    reader.onerror=()=>reject(Error('Не удалось прочитать изображение.'));
+    reader.readAsDataURL(file);
+   })));
+   if(version===imageReadVersion.current)setAttachments(current=>[...current,...added]);
+  }
   catch(e){if(version===imageReadVersion.current)setAttachmentError((e as Error).message)}
   finally{if(version===imageReadVersion.current)setReadingImage(false)}
  }
  function pasteAttachment(event:React.ClipboardEvent<HTMLFormElement>){
   if(busy)return;
   const clipboard=event.clipboardData;
-  const image=Array.from(clipboard.files).find(file=>file.type.startsWith('image/'))
-   ?? Array.from(clipboard.items).find(item=>item.kind==='file'&&item.type.startsWith('image/'))?.getAsFile();
-  if(!image)return;
+  const files=Array.from(clipboard.files).filter(file=>file.type.startsWith('image/'));
+  const images=files.length?files:Array.from(clipboard.items)
+   .filter(item=>item.kind==='file'&&item.type.startsWith('image/'))
+   .map(item=>item.getAsFile()).filter(file=>file!==null);
+  if(!images.length)return;
 
   event.preventDefault();
-  void attach(image);
+  void attach(images);
  }
  async function send(text=draft,retry?:Message){
   if(!text.trim()||busy||readingImage)return;
   if(retry&&retry.id!==chat?.messages.at(-1)?.id)return;
-  if(retry?.attachmentName&&!attachment){setAttachmentError('Для перегенерации прикрепите скриншот заново.');return}
-  const q=text.trim().slice(0,4000),picture=retry?(retry.attachmentName?attachment:null):attachment;
+  const retryHasImages=Boolean(retry?.attachmentNames?.length||retry?.attachmentName);
+  const pictures=retry?(retry.attachments??(retryHasImages?attachments:[])):attachments;
+  if(retryHasImages&&!pictures.length){setAttachmentError('Для перегенерации прикрепите скриншоты заново.');return}
+  const q=text.trim().slice(0,4000);
   const history=(retry?(chat?.messages||[]).slice(0,-1):(chat?.messages||[])).filter(m=>m.answer&&!m.error).slice(-6).map(m=>({question:m.question.slice(0,4000),answer:m.answer!.slice(0,12000)}));
   let cid=active;
   if(!cid){cid=id();setChats(cs=>[{id:cid!,title:q.slice(0,100),messages:[]},...cs].slice(0,40));setActive(cid)}
   const mid=retry?.id||id();
-  const fresh:Message={id:mid,question:q,results:[],attachmentName:picture?.name,attachment:picture??undefined,reasoningEffort:effort||defaultEffort};
+  const fresh:Message={id:mid,question:q,results:[],attachmentNames:pictures.length?pictures.map(picture=>picture.name):undefined,attachments:pictures.length?pictures:undefined,reasoningEffort:effort||defaultEffort};
   setChats(cs=>cs.map(c=>c.id===cid?{...c,messages:retry?c.messages.map(m=>m.id===mid?fresh:m):[...c.messages,fresh]}:c));
-  setScrollRequest(request=>request+1);if(!retry)setDraft('');if(!retry||picture)clearAttachment();setBusy(true);
+  setScrollRequest(request=>request+1);if(!retry)setDraft('');if(pictures===attachments)clearAttachment();setBusy(true);
   const previousPattern=lastLoadingPattern.current;
   const choiceCount=loadingPatterns.length-(previousPattern===null?0:1);
   const choice=Math.floor(Math.random()*choiceCount);
@@ -336,7 +400,7 @@ export function App(){
   const requestStarted=performance.now();
   const timeout=setTimeout(()=>abort.current?.abort(),390000);
   try{
-   const data=await streamAnswer({method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({question:q,history,image:picture?.data||null,effort:effort||null}),signal:abort.current.signal},(paragraph,index)=>{
+   const data=await streamAnswer({method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({question:q,history,images:pictures.map(picture=>picture.data),effort:effort||null}),signal:abort.current.signal},(paragraph,index)=>{
     setChats(cs=>cs.map(c=>c.id===cid?{...c,messages:c.messages.map(m=>m.id===mid?(()=>{const paragraphs=[...(m.paragraphs||[])];paragraphs[index??paragraphs.length]=paragraph;return {...m,paragraphs,answer:paragraphs.map(p=>p.text).join('\n\n')}})():m)}:c));
    });
    if(typeof data.answer!=='string'||!Array.isArray(data.sources)||!Array.isArray(data.paragraphs))throw Error('Неожиданный формат ответа сервера.');
@@ -370,7 +434,7 @@ export function App(){
     <section className="welcome"><div className="welcome-emblem"><BookOpen size={32} strokeWidth={1.6}/><span className="emblem-spark" aria-hidden="true">+</span></div><h1>Разберёмся в ГИСОГД</h1><p className="welcome-description">Задайте вопрос о работе в системе.<br/>Найдём нужную инструкцию в руководстве пользователя.</p><p className="welcome-privacy">История хранится в этом браузере. Скриншоты доступны до перезагрузки страницы.</p></section>
    </div>
    {hasMessages && <div ref={conversation} className="conversation chat-scroll">
-    <div className="messages">{chat!.messages.map(m=><section className="turn" key={m.id}><div className="question"><span>Вы</span><div className="question-message"><CopyButton text={m.question} label="Скопировать сообщение"/><p>{m.question}</p></div>{m.attachment?<div className="sent-attachment"><AttachmentThumbnail attachment={m.attachment} onOpen={()=>setViewedAttachment(m.attachment!)}/></div>:m.attachmentName&&<small>Скриншот недоступен после перезагрузки</small>}</div><div className="response"><div className="response-title"><span className="mini-emblem"><BookOpen size={17}/></span>{m.mode==='documentation'?'Материалы документации':'Помощник ГИСОГД'}</div>{pending?.id===m.id&&!m.answer?<AnswerLoading pattern={pending.pattern}/>:m.error?<>{m.answer&&<ModelAnswer message={m}/>}<div className="error" role="alert">{m.error}</div></>:m.answer!==undefined?<ModelAnswer message={m}/>:<ModelAnswer message={{...m,answer:m.results.length?'Найдены разделы документации.':'В текущем индексе ничего не найдено. Попробуйте другое название функции.'}}/>}{<AnswerActions message={m} retry={m.id===chat!.messages.at(-1)?.id?()=>send(m.question,m):undefined} disabled={busy||readingImage}/>}</div></section>)}</div>
+    <div className="messages">{chat!.messages.map(m=><section className="turn" key={m.id}><div className="question"><span>Вы</span><div className="question-message"><CopyButton text={m.question} label="Скопировать сообщение"/><p>{m.question}</p></div>{m.attachments?.length?<div className="sent-attachment">{thumbnails(m.attachments)}</div>:(m.attachmentNames?.length||m.attachmentName)?<small>Вложения недоступны после перезагрузки</small>:null}</div><div className="response"><div className="response-title"><span className="mini-emblem"><BookOpen size={17}/></span>{m.mode==='documentation'?'Материалы документации':'Помощник ГИСОГД'}</div>{pending?.id===m.id&&!m.answer?<AnswerLoading pattern={pending.pattern}/>:m.error?<>{m.answer&&<ModelAnswer onOpenImage={setViewedImage} message={m}/>}<div className="error" role="alert">{m.error}</div></>:m.answer!==undefined?<ModelAnswer onOpenImage={setViewedImage} message={m}/>:<ModelAnswer onOpenImage={setViewedImage} message={{...m,answer:m.results.length?'Найдены разделы документации.':'В текущем индексе ничего не найдено. Попробуйте другое название функции.'}}/>}{<AnswerActions message={m} retry={m.id===chat!.messages.at(-1)?.id?()=>send(m.question,m):undefined} disabled={busy||readingImage}/>}</div></section>)}</div>
    </div>}
   </div>
   <div className="composer-wrap">
@@ -379,15 +443,9 @@ export function App(){
      <div className="model-notice" role="status">{online===false?<span className="unavailable">Сервер недоступен</span>:['unavailable','unconfigured'].includes(modelState)?<><span className="unavailable">Модель недоступна</span>{' · Поиск по документации'}{indexNotice(publicIndex)?' · '+indexNotice(publicIndex):''}</>:indexNotice(publicIndex)||'Qwen · Ответы по документации'}</div>
     </div>
    </div>
-   {attachmentError&&<p className="error" role="alert">{attachmentError}</p>}{(attachment||readingImage)&&<div className="attachment-preview">{attachment?<AttachmentThumbnail attachment={attachment} onOpen={()=>setViewedAttachment(attachment)}/>:<span className="attachment-thumbnail" role="status" aria-label="Загружаем скриншот"><ImageIcon size={16}/></span>}<button type="button" className="icon-button" aria-label="Убрать скриншот" onClick={clearAttachment}><X size={16}/></button></div>}<form className="composer" onPaste={pasteAttachment} onSubmit={e=>{e.preventDefault();send()}}><QuestionInput ref={input} aria-label="Вопрос по документации" maxLength={4000} rows={2} value={draft} onChange={e=>setDraft(e.target.value)} onKeyDown={e=>{if(e.key==='Enter'&&!e.shiftKey&&!e.nativeEvent.isComposing){e.preventDefault();send()}}}/><div className="composer-actions"><input ref={fileInput} className="file-input" type="file" accept="image/png,image/jpeg,image/webp" aria-label="Скриншот" onChange={e=>{attach(e.target.files?.[0]);e.target.value=''}}/><button type="button" className="attachment-button" aria-label="Прикрепить скриншот" title={readingImage?'Читаем файл…':'Прикрепить скриншот (или Ctrl+V в поле вопроса)'} disabled={busy||readingImage} onClick={()=>fileInput.current?.click()}>{readingImage?<RefreshCw size={19}/>:<Paperclip size={19}/>}</button><button className="send" aria-label="Отправить вопрос" disabled={!draft.trim()||busy||readingImage}><ArrowUp size={21}/></button></div></form>{storageError&&<p className="error" role="alert">История не сохранена: хранилище браузера заполнено.</p>}</div>
+   {attachmentError&&<p className="error" role="alert">{attachmentError}</p>}{(attachments.length>0||readingImage)&&<div className="attachment-preview">{thumbnails(attachments,true)}{readingImage&&<span className="attachment-thumbnail" role="status" aria-label="Загружаем скриншот"><ImageIcon size={16}/></span>}</div>}<form className="composer" onPaste={pasteAttachment} onSubmit={e=>{e.preventDefault();send()}}><QuestionInput ref={input} aria-label="Вопрос по документации" maxLength={4000} rows={2} value={draft} onChange={e=>setDraft(e.target.value)} onKeyDown={e=>{if(e.key==='Enter'&&!e.shiftKey&&!e.nativeEvent.isComposing){e.preventDefault();send()}}}/><div className="composer-actions"><input ref={fileInput} className="file-input" type="file" multiple accept="image/png,image/jpeg,image/webp" aria-label="Скриншот" onChange={e=>{void attach(Array.from(e.target.files??[]));e.target.value=''}}/><button type="button" className="attachment-button" aria-label="Прикрепить скриншот" title={readingImage?'Читаем файл…':'Прикрепить скриншот (или Ctrl+V в поле вопроса)'} disabled={busy||readingImage} onClick={()=>fileInput.current?.click()}>{readingImage?<RefreshCw size={19}/>:<Paperclip size={19}/>}</button><button className="send" aria-label="Отправить вопрос" disabled={!draft.trim()||busy||readingImage}><ArrowUp size={21}/></button></div></form>{storageError&&<p className="error" role="alert">История не сохранена: хранилище браузера заполнено.</p>}</div>
  </main>
- <dialog ref={attachmentDialog} className="attachment-dialog" aria-label="Просмотр скриншота"
-  onCancel={()=>setViewedAttachment(null)} onClick={e=>{if(e.target===attachmentDialog.current)setViewedAttachment(null)}}>
-  {viewedAttachment&&<div className="attachment-view">
-   <button type="button" className="icon-button" aria-label="Закрыть скриншот" onClick={()=>setViewedAttachment(null)}><X size={21}/></button>
-   <ImageFrame src={viewedAttachment.data} alt="Скриншот в полном размере"/>
-  </div>}
- </dialog>
+ {viewedImage&&<ImageViewer image={viewedImage} onClose={()=>setViewedImage(null)}/>}
  <dialog ref={dialog} onCancel={()=>setSettings(false)} onClick={e=>{if(e.target===dialog.current)setSettings(false)}} aria-labelledby="settings-title"><div className="modal-header"><div><span className="eyebrow">ПАРАМЕТРЫ ПОМОЩНИКА</span><h2 id="settings-title">Настройки</h2></div><button className="icon-button" aria-label="Закрыть настройки" onClick={()=>setSettings(false)}><X size={21}/></button></div><div className="modal-content">
  <section aria-labelledby="model-settings-title"><h3 id="model-settings-title">Модель</h3>
  <label className="field-label" htmlFor="model-effort">Уровень рассуждений</label>
