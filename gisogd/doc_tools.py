@@ -123,11 +123,12 @@ class DocumentationTools:
 
 
 def collect_sources(path, question, history, images, model):
-    from .chat import image_content
+    from .chat import SCREENSHOT_PROMPT, image_content
 
     started = time.monotonic()
     content = image_content(json.dumps({'question': question, 'history': history}, ensure_ascii=False), images)
-    messages = [{'role': 'system', 'content': TOOL_PROMPT}, {'role': 'user', 'content': content}]
+    prompt = TOOL_PROMPT + '\n' + SCREENSHOT_PROMPT if images else TOOL_PROMPT
+    messages = [{'role': 'system', 'content': prompt}, {'role': 'user', 'content': content}]
     session = DocumentationTools(path)
     model_calls, tool_calls = 0, 0
     for _ in range(4):

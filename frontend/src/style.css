@@ -171,7 +171,26 @@ dialog::-webkit-scrollbar{display:none}
 .question-message:has(+ .sent-attachment) { margin-bottom: 6px; }
 .sent-attachment,.attachment-preview { display: flex; flex-wrap: wrap; gap: 8px; }
 .sent-attachment { justify-content: flex-end; margin-bottom: 20px; }
-.attachment-item { display: flex; align-items: center; gap: 2px; }
+.attachment-item { position: relative; }
+.remove-attachment {
+ position: absolute;
+ top: 3px;
+ left: 3px;
+ display: grid;
+ place-items: center;
+ width: 24px;
+ height: 24px;
+ padding: 0;
+ border: 1px solid var(--line);
+ border-radius: 6px;
+ background: var(--input);
+}
+.remove-attachment:hover { background: var(--hover); }
+.remove-attachment:focus-visible { outline-offset: -2px; }
+@media (hover: hover) and (pointer: fine) {
+ .remove-attachment { opacity: 0; pointer-events: none; transition: opacity 120ms ease; }
+ .attachment-item:is(:hover, :focus-within) .remove-attachment { opacity: 1; pointer-events: auto; }
+}
 .attachment-dialog { width: min(1050px, calc(100vw - 28px)); }
 .attachment-view { display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px; padding: 12px; }
 .image-viewer-toolbar { display: flex; align-items: center; gap: 4px; }

@@ -184,8 +184,7 @@ def create_app(db_path=None, admin_token=None, schedule=True, runner=crawl, mode
     def perform_chat(body: ChatRequest, on_paragraph=None):
         try:
             # Validate input before considering a documentation-only fallback.
-            if not body.question.strip():
-                raise ChatError(422, 'Введите вопрос по документации.')
+            body.checked_question()
             settings.validate()
             if not chat_slots.acquire(blocking=False):
                 raise ChatError(429, 'Помощник занят. Повторите запрос немного позже.')

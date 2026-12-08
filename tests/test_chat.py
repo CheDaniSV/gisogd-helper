@@ -122,12 +122,40 @@ class ChatTests(unittest.TestCase):
         result = answer_question(self.path, request, model)
         self.assertEqual(result['answer'], self.answer)
         for call in self.calls:
+            self.assertIn('Изучи все прикреплённые скриншоты', call['messages'][0]['content'])
             parts = call['messages'][1]['content']
+            self.assertEqual(json.loads(parts[0]['text'])['question'], 'Импорт CSV')
             images = [part['image_url']['url'] for part in parts if part['type'] == 'image_url']
             self.assertEqual(len(images), 2)
             self.assertNotEqual(images[0], images[1])
             self.assertTrue(all(image.startswith('data:image/jpeg;base64,') for image in images))
         self.assertIn('search_docs и read_section', self.calls[-1]['messages'][0]['content'])
+
+    def test_screenshot_alone_streams_with_an_internal_question(self):
+        output = io.BytesIO()
+        Image.new('RGB', (12, 12)).save(output, 'PNG')
+        image = 'data:image/png;base64,' + base64.b64encode(output.getvalue()).decode()
+
+        def transport(request):
+            payload = json.loads(request.content)
+            if not payload['stream']:
+                return self.transport(request)
+            self.calls.append(payload)
+            chunk = {'choices': [{'delta': {'content': self.answer}, 'finish_reason': 'stop'}]}
+            return httpx.Response(200, text=f'data: {json.dumps(chunk)}\n\ndata: [DONE]\n\n')
+
+        with self.client(transport=transport) as client:
+            response = client.post('/api/chat/stream', json={'question': '', 'images': [image]})
+        self.assertEqual(response.status_code, 200)
+        events = [json.loads(line[6:]) for line in response.text.splitlines() if line.startswith('data: ')]
+        self.assertEqual(events[-1]['type'], 'done')
+        self.assertNotIn('Посмотри прикреплённые скриншоты.', response.text)
+        for call in self.calls:
+            system, user, *_ = call['messages']
+            self.assertIn('Изучи все прикреплённые скриншоты', system['content'])
+            text, picture = user['content']
+            self.assertEqual(json.loads(text['text'])['question'], 'Посмотри прикреплённые скриншоты.')
+            self.assertTrue(picture['image_url']['url'].startswith('data:image/jpeg;base64,'))
 
     def test_no_key_limits_and_invalid_request_never_call_model(self):
         with self.client(settings=ModelSettings(self.settings.base_url, self.settings.model, '')) as client:

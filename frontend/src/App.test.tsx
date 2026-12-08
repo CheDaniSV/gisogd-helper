@@ -201,6 +201,31 @@ test('multiple screenshots can be removed or reopened without storing image data
  expect(screen.queryByRole('button',{name:'Открыть скриншот'})).toBeNull();
 });
 
+test('a screenshot alone can be sent and regenerated without an empty text bubble',async()=>{
+ const {container}=render(<App/>);
+ const send=screen.getByRole<HTMLButtonElement>('button',{name:'Отправить вопрос'});
+ expect(send.disabled).toBe(true);
+ const image=new File(['image bytes'],'screen.png',{type:'image/png'});
+ fireEvent.change(screen.getByLabelText('Скриншот'),{target:{files:[image]}});
+ await screen.findByAltText('Прикреплённый скриншот');
+ expect(send.disabled).toBe(false);
+ fireEvent.click(send);
+ const retry=await screen.findByRole<HTMLButtonElement>('button',{name:'Перегенерировать'});
+ await waitFor(()=>expect(retry.disabled).toBe(false));
+ expect(container.querySelector('.question-message')).toBeNull();
+ expect(screen.getByRole('button',{name:'Скриншот'})).toBeTruthy();
+ expect(screen.getByRole('button',{name:'Открыть скриншот'})).toBeTruthy();
+
+ fireEvent.click(retry);
+ await waitFor(()=>expect(retry.disabled).toBe(false));
+ const requests=vi.mocked(fetch).mock.calls.filter(([url])=>url==='/api/chat/stream');
+ expect(requests.map(([,init])=>JSON.parse(String(init?.body)))).toEqual([
+  expect.objectContaining({question:'',images:['data:image/png;base64,aW1hZ2UgYnl0ZXM=']}),
+  expect.objectContaining({question:'',images:['data:image/png;base64,aW1hZ2UgYnl0ZXM=']}),
+ ]);
+ expect(JSON.parse(localStorage.getItem('gisogd-chats')!)[0].messages[0].question).toBe('');
+});
+
 test('pasting an image attaches it while text paste keeps its default behavior',async()=>{
  render(<App/>);
  const field=screen.getByRole<HTMLTextAreaElement>('textbox',{name:'Вопрос по документации'});
