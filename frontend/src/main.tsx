@@ -317,7 +317,7 @@ function resizeQuestionInput(field:HTMLTextAreaElement){
  updateQuestionOverflow(field);
 }
 
-function QuestionInput({ref,value,...props}:React.ComponentPropsWithoutRef<'textarea'> & {ref:React.RefObject<HTMLTextAreaElement|null>}){
+function QuestionInput({ref,value,showExamples,...props}:React.ComponentPropsWithoutRef<'textarea'> & {ref:React.RefObject<HTMLTextAreaElement|null>;showExamples:boolean}){
  const [placeholder,setPlaceholder]=useState('');
  const hintCycle=useRef({remaining:questionExamples,previous:''});
  const isEmpty=value==='';
@@ -342,7 +342,7 @@ function QuestionInput({ref,value,...props}:React.ComponentPropsWithoutRef<'text
  },[ref]);
 
  useEffect(()=>{
-  if(!isEmpty)return;
+  if(!showExamples||!isEmpty)return;
 
   const reducedMotion=matchMedia('(prefers-reduced-motion: reduce)');
   let typingTimer:number|undefined;
@@ -374,9 +374,9 @@ function QuestionInput({ref,value,...props}:React.ComponentPropsWithoutRef<'text
    window.clearInterval(typingTimer);
    window.clearInterval(rotationTimer);
   };
- },[isEmpty]);
+ },[isEmpty,showExamples]);
 
- return <textarea {...props} ref={ref} value={value} placeholder={placeholder} onScroll={event=>updateQuestionOverflow(event.currentTarget)}/>;
+ return <textarea {...props} ref={ref} value={value} placeholder={showExamples?placeholder:'Напишите сообщение'} onScroll={event=>updateQuestionOverflow(event.currentTarget)}/>;
 }
 
 export function App(){
@@ -574,7 +574,7 @@ export function App(){
      <div className="model-notice" role="status">{online===false?<span className="unavailable">Сервер недоступен</span>:['unavailable','unconfigured'].includes(modelState)?<><span className="unavailable">Модель недоступна</span>{' · Поиск по документации'}{indexNotice(publicIndex)?' · '+indexNotice(publicIndex):''}</>:indexNotice(publicIndex)||'Qwen · Ответы по документации'}</div>
     </div>
    </div>
-   {attachmentError&&<p className="error" role="alert">{attachmentError}</p>}{(attachments.length>0||readingImage)&&<div className="attachment-preview">{thumbnails(attachments,true)}{readingImage&&<span className="attachment-thumbnail" role="status" aria-label="Загружаем скриншот"><ImageIcon size={16}/></span>}</div>}<form className="composer" onPaste={pasteAttachment} onSubmit={e=>{e.preventDefault();send()}}><QuestionInput ref={input} aria-label="Вопрос по документации" maxLength={4000} rows={2} value={draft} onChange={e=>setDraft(e.target.value)} onKeyDown={e=>{if(e.key==='Enter'&&!e.shiftKey&&!e.nativeEvent.isComposing){e.preventDefault();send()}}}/><div className="composer-actions"><input ref={fileInput} className="file-input" type="file" multiple accept="image/png,image/jpeg,image/webp" aria-label="Скриншот" onChange={e=>{void attach(Array.from(e.target.files??[]));e.target.value=''}}/><button type="button" className="attachment-button" aria-label="Прикрепить скриншот" title={readingImage?'Читаем файл…':'Прикрепить скриншот (или Ctrl+V в поле вопроса)'} disabled={busy||readingImage} onClick={()=>fileInput.current?.click()}>{readingImage?<RefreshCw size={19}/>:<Paperclip size={19}/>}</button><button className="send" aria-label="Отправить вопрос" disabled={(!draft.trim()&&!attachments.length)||busy||readingImage}><ArrowUp size={21}/></button></div></form>{storageError&&<p className="error" role="alert">История не сохранена: хранилище браузера заполнено.</p>}</div>
+   {attachmentError&&<p className="error" role="alert">{attachmentError}</p>}{(attachments.length>0||readingImage)&&<div className="attachment-preview">{thumbnails(attachments,true)}{readingImage&&<span className="attachment-thumbnail" role="status" aria-label="Загружаем скриншот"><ImageIcon size={16}/></span>}</div>}<form className="composer" onPaste={pasteAttachment} onSubmit={e=>{e.preventDefault();send()}}><QuestionInput ref={input} showExamples={!hasMessages} aria-label="Вопрос по документации" maxLength={4000} rows={2} value={draft} onChange={e=>setDraft(e.target.value)} onKeyDown={e=>{if(e.key==='Enter'&&!e.shiftKey&&!e.nativeEvent.isComposing){e.preventDefault();send()}}}/><div className="composer-actions"><input ref={fileInput} className="file-input" type="file" multiple accept="image/png,image/jpeg,image/webp" aria-label="Скриншот" onChange={e=>{void attach(Array.from(e.target.files??[]));e.target.value=''}}/><button type="button" className="attachment-button" aria-label="Прикрепить скриншот" title={readingImage?'Читаем файл…':'Прикрепить скриншот (или Ctrl+V в поле вопроса)'} disabled={busy||readingImage} onClick={()=>fileInput.current?.click()}>{readingImage?<RefreshCw size={19}/>:<Paperclip size={19}/>}</button><button className="send" aria-label="Отправить вопрос" disabled={(!draft.trim()&&!attachments.length)||busy||readingImage}><ArrowUp size={21}/></button></div></form>{storageError&&<p className="error" role="alert">История не сохранена: хранилище браузера заполнено.</p>}</div>
  </main>
  {viewedImage&&<ImageViewer image={viewedImage} onClose={()=>setViewedImage(null)}/>}
  <dialog ref={dialog} className="settings-dialog" onCancel={event=>{event.preventDefault();closeSettings()}} onClick={event=>{if(event.target===event.currentTarget)closeSettings()}} aria-labelledby="settings-title"><div className="modal-header"><div><span className="eyebrow">ПАРАМЕТРЫ ПОМОЩНИКА</span><h2 id="settings-title">Настройки</h2></div><button className="icon-button" aria-label="Закрыть настройки" onClick={closeSettings}><X size={21}/></button></div><div className="modal-content">

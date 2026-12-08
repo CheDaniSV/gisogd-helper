@@ -45,6 +45,34 @@ test('the empty question field types a new hint every 30 seconds',async()=>{
  }
 });
 
+test('example hints pause in a started chat and resume in a new chat',async()=>{
+ vi.useFakeTimers();
+ try{
+  render(<App/>);
+  const field=screen.getByRole<HTMLTextAreaElement>('textbox',{name:'Вопрос по документации'});
+  const advance=async (ms:number)=>act(async()=>{vi.advanceTimersByTime(ms)});
+  await advance(1000);
+  expect(field.placeholder).toMatch(/\?$/);
+
+  await act(async()=>{
+   fireEvent.change(field,{target:{value:'Мой вопрос'}});
+   fireEvent.click(screen.getByRole('button',{name:'Отправить вопрос'}));
+  });
+  expect(field.placeholder).toBe('Напишите сообщение');
+  await advance(31000);
+  expect(field.placeholder).toBe('Напишите сообщение');
+
+  fireEvent.click(screen.getByRole('button',{name:'Новый чат'}));
+  await advance(1000);
+  expect(field.placeholder).toMatch(/\?$/);
+  fireEvent.click(screen.getByRole('button',{name:'Мой вопрос'}));
+  await advance(31000);
+  expect(field.placeholder).toBe('Напишите сообщение');
+ }finally{
+  vi.useRealTimers();
+ }
+});
+
 test('full hints appear with reduced motion and a new cycle avoids immediate repeats',async()=>{
  window.matchMedia=(query)=>({matches:query==='(prefers-reduced-motion: reduce)'} as MediaQueryList);
  vi.useFakeTimers();
