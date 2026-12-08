@@ -2,6 +2,9 @@ import React, {useEffect, useLayoutEffect, useRef, useState} from 'react';
 import {createRoot} from 'react-dom/client';
 import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
+import remarkMath from 'remark-math';
+import rehypeKatex from 'rehype-katex';
+import 'katex/dist/katex.min.css';
 import {BookOpen, Copy, Check, Plus, MessageSquare, Settings, Moon, Sun, ArrowUp, ArrowUpRight, Layers, Search, X, Menu, RefreshCw, Paperclip, Trash2, CircleHelp, PanelLeftClose, PanelLeftOpen, Image as ImageIcon, ImageOff} from 'lucide-react';
 import '@fontsource/roboto/cyrillic-400.css';
 import '@fontsource/roboto/latin-400.css';
@@ -99,14 +102,28 @@ function AnswerImage({onOpen,...props}:React.ComponentPropsWithoutRef<'img'> & {
  return onOpen?<button type="button" className="answer-image-button" aria-label={props.alt?`Открыть изображение: ${props.alt}`:'Открыть изображение'} onClick={onOpen}>{image}</button>:image;
 }
 
+const mathRenderer:[typeof rehypeKatex, Parameters<typeof rehypeKatex>[0]]=[
+ rehypeKatex,{trust:false,maxExpand:300,maxSize:25},
+];
+
 export const MarkdownAnswer=React.memo(function MarkdownAnswer({text,onOpenImage}:{text:string;onOpenImage?:(image:ViewableImage)=>void}){
- return <ReactMarkdown remarkPlugins={[remarkGfm]} skipHtml components={{
+ return <ReactMarkdown remarkPlugins={[remarkGfm,remarkMath]} rehypePlugins={[mathRenderer]} skipHtml components={{
   a:({node,children,...props})=>onOpenImage&&node?.children.some(child=>child.type==='element'&&child.tagName==='img')
    ?<>{children}</>:<a {...props} target="_blank" rel="noopener noreferrer">{children}</a>,
   img:({node,src,alt,...props})=>src?<AnswerImage key={src} {...props} src={src} alt={alt} onOpen={onOpenImage?()=>onOpenImage({src,alt:alt||'Изображение из ответа'}):undefined}/>:null,
   table:({node,...props})=><div className="markdown-table"><table {...props}/></div>
  }}>{text}</ReactMarkdown>
 });
+
+function QuestionText({text}:{text:string}){
+ if(!/(^|[^\\])\$[\s\S]+\$/.test(text))return <p className="question-text">{text}</p>;
+ return <div className="question-text">
+  <ReactMarkdown remarkPlugins={[remarkMath]} rehypePlugins={[mathRenderer]} skipHtml components={{
+   a:({children})=><>{children}</>,
+   img:({alt})=><>{alt}</>,
+  }}>{text}</ReactMarkdown>
+ </div>;
+}
 
 function ModelAnswer({message:m,onOpenImage}:{message:Message;onOpenImage:(image:ViewableImage)=>void}){
  const sources=m.results.filter((s,i,all)=>safeUrl(s.source_url)&&all.findIndex(other=>safeUrl(other.source_url)===safeUrl(s.source_url))===i);
@@ -183,22 +200,66 @@ function AnswerActions({message:m,retry,disabled}:{message:Message;retry?:()=>vo
  </div>
 }
 
-// Hex digits give each pixel its phase within the animation.
+// Each frame is a 5 by 5 pixel grid.
 const loadingPatterns = [
- ['..2..','.2.2.','21012','.2.2.','..2..'], // Spark
- ['.012.','b...3','a...4','9...5','.876.'], // Orbit
- ['...3.','.1.34','.1234','0123.','.1...'], // Wave
- ['01234','.1.3.','..2..','.5.7.','45678'], // Hourglass
- ['..2..','..3.1','0.4.2','1.5.3','2.6.4'], // Equalizer
- ['...01','..012','.123.','.34..','45...'], // Comet
+ [ // Spark
+  ['.....','..#..','.###.','..#..','.....'],
+  ['..#..','..#..','#####','..#..','..#..'],
+  ['..#..','.....','#.#.#','.....','..#..'],
+  ['#...#','.....','..#..','.....','#...#'],
+  ['.....','.#.#.','.....','.#.#.','.....'],
+  ['.....','.....','..#..','.....','.....'],
+ ],
+ [ // Orbit
+  ['.###.','.....','..#..','.....','.....'],
+  ['...#.','....#','..#.#','.....','.....'],
+  ['.....','.....','..#.#','....#','...#.'],
+  ['.....','.....','..#..','.....','.###.'],
+  ['.....','.....','#.#..','#....','.#...'],
+  ['.#...','#....','#.#..','.....','.....'],
+ ],
+ [ // Wave
+  ['.....','##...','..#..','...##','.....'],
+  ['.....','.##..','#..#.','....#','.....'],
+  ['.....','..##.','.#..#','#....','.....'],
+  ['.....','...##','..#..','##...','.....'],
+  ['.....','#....','.#..#','..##.','.....'],
+  ['.....','....#','#..#.','.##..','.....'],
+ ],
+ [ // Hourglass
+  ['#####','.###.','..#..','.....','#####'],
+  ['#####','.#.#.','..#..','..#..','#####'],
+  ['#####','.....','..#..','.##..','#####'],
+  ['#####','.....','..#..','.###.','#####'],
+  ['..#..','..#..','#####','..#..','..#..'],
+  ['#####','.##..','..#..','.....','#####'],
+ ],
+ [ // Equalizer
+  ['.....','..#..','..#.#','#.#.#','#.#.#'],
+  ['..#..','..#.#','..#.#','#.#.#','#.#.#'],
+  ['....#','#...#','#.#.#','#.#.#','#.#.#'],
+  ['#....','#....','#...#','#.#.#','#.#.#'],
+  ['.....','#....','#.#..','#.#.#','#.#.#'],
+  ['.....','.....','..#..','..#.#','#.#.#'],
+ ],
+ [ // Comet
+  ['.....','.....','.....','...#.','..###'],
+  ['.....','.....','..#..','.###.','..#..'],
+  ['.....','...#.','..##.','..#..','.....'],
+  ['....#','...##','..#..','.....','.....'],
+  ['...##','..#.#','.#...','.....','.....'],
+  ['....#','.....','..#..','.#...','..#..'],
+ ],
 ];
 
 function AnswerLoading({pattern}:{pattern:number}){
+ const frames=loadingPatterns[pattern];
  return <div className="loading" role="status">
   <span className="loading-pixels" aria-hidden="true">
-   {loadingPatterns[pattern].flatMap((row,y)=>Array.from(row,(phase,x)=>phase==='.'?null:
-    <span key={y*5+x} style={{gridRow:y+1,gridColumn:x+1,animationDelay:`${-parseInt(phase,16)*70}ms`}}/>
-   ))}
+   {frames.map((frame,index)=><span className="loading-frame" key={index} style={{animationDelay:`${(index-frames.length)*160}ms`}}>
+    {frame.flatMap((row,y)=>Array.from(row,(pixel,x)=>pixel==='#'
+     ?<span key={y*5+x} style={{gridRow:y+1,gridColumn:x+1}}/>:null))}
+   </span>)}
   </span>
   Ищем документацию и готовим ответ…
  </div>;
@@ -472,7 +533,7 @@ export function App(){
     <section className="welcome"><div className="welcome-emblem"><BookOpen size={32} strokeWidth={1.6}/><span className="emblem-spark" aria-hidden="true">+</span></div><h1>Разберёмся в ГИСОГД</h1><p className="welcome-description">Задайте вопрос о работе в системе.<br/>Найдём нужную инструкцию в руководстве пользователя.</p><p className="welcome-privacy">История хранится в этом браузере. Скриншоты доступны до перезагрузки страницы.</p></section>
    </div>
    {hasMessages && <div ref={conversation} className="conversation chat-scroll">
-    <div className="messages">{chat!.messages.map(m=><section className="turn" key={m.id}><div className="question"><span>Вы</span><div className="question-message"><CopyButton text={m.question} label="Скопировать сообщение"/><p>{m.question}</p></div>{m.attachments?.length?<div className="sent-attachment">{thumbnails(m.attachments)}</div>:(m.attachmentNames?.length||m.attachmentName)?<small>Вложения недоступны после перезагрузки</small>:null}</div><div className="response"><div className="response-title"><span className="mini-emblem"><BookOpen size={17}/></span>{m.mode==='documentation'?'Материалы документации':'Помощник ГИСОГД'}</div>{pending?.id===m.id&&!m.answer?<AnswerLoading pattern={pending.pattern}/>:m.error?<>{m.answer&&<ModelAnswer onOpenImage={setViewedImage} message={m}/>}<div className="error" role="alert">{m.error}</div></>:m.answer!==undefined?<ModelAnswer onOpenImage={setViewedImage} message={m}/>:<ModelAnswer onOpenImage={setViewedImage} message={{...m,answer:m.results.length?'Найдены разделы документации.':'В текущем индексе ничего не найдено. Попробуйте другое название функции.'}}/>}{<AnswerActions message={m} retry={m.id===chat!.messages.at(-1)?.id?()=>send(m.question,m):undefined} disabled={busy||readingImage}/>}</div></section>)}</div>
+    <div className="messages">{chat!.messages.map(m=><section className="turn" key={m.id}><div className="question"><span>Вы</span><div className="question-message"><CopyButton text={m.question} label="Скопировать сообщение"/><QuestionText text={m.question}/></div>{m.attachments?.length?<div className="sent-attachment">{thumbnails(m.attachments)}</div>:(m.attachmentNames?.length||m.attachmentName)?<small>Вложения недоступны после перезагрузки</small>:null}</div><div className="response"><div className="response-title"><span className="mini-emblem"><BookOpen size={17}/></span>{m.mode==='documentation'?'Материалы документации':'Помощник ГИСОГД'}</div>{pending?.id===m.id&&!m.answer?<AnswerLoading pattern={pending.pattern}/>:m.error?<>{m.answer&&<ModelAnswer onOpenImage={setViewedImage} message={m}/>}<div className="error" role="alert">{m.error}</div></>:m.answer!==undefined?<ModelAnswer onOpenImage={setViewedImage} message={m}/>:<ModelAnswer onOpenImage={setViewedImage} message={{...m,answer:m.results.length?'Найдены разделы документации.':'В текущем индексе ничего не найдено. Попробуйте другое название функции.'}}/>}{<AnswerActions message={m} retry={m.id===chat!.messages.at(-1)?.id?()=>send(m.question,m):undefined} disabled={busy||readingImage}/>}</div></section>)}</div>
    </div>}
   </div>
   <div className="composer-wrap">

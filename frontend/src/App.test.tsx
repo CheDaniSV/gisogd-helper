@@ -344,7 +344,9 @@ test('stream preserves the scroll position and paragraph DOM nodes',async()=>{
  fireEvent.click(screen.getByRole('button',{name:'Отправить вопрос'}));
  const loading=screen.getByText('Ищем документацию и готовим ответ…');
  expect(loading.getAttribute('role')).toBe('status');
- expect(loading.querySelector('.loading-pixels[aria-hidden="true"] span')).not.toBeNull();
+ const frames=Array.from(loading.querySelectorAll('.loading-pixels[aria-hidden="true"] .loading-frame'));
+ expect(frames).toHaveLength(6);
+ expect(new Set(frames.map(frame=>frame.innerHTML)).size).toBe(6);
  const viewport=view.container.querySelector<HTMLDivElement>('.chat-scroll')!;
  expect(viewport).toBeTruthy();
  const scrollIntoView=vi.mocked(HTMLElement.prototype.scrollIntoView);
@@ -436,6 +438,22 @@ test('Markdown renders inline and block images, links, tables and plain answers 
  expect(image.parentElement?.getAttribute('data-image-state')).toBe('loading');
  fireEvent.error(image);
  expect(image.parentElement?.getAttribute('data-image-state')).toBe('failed');
+});
+
+test('LaTeX is rendered in a sent question and in the Markdown answer',async()=>{
+ const question='Как вывести $a^2+b^2=c^2$?';
+ const answer='В строке $c=5$.\n\n$$\n\\frac{a}{b}\n$$\n\n`$x^2$`';
+ vi.mocked(fetch).mockImplementation(url=>response(String(url).includes('/chat')?{
+  answer,paragraphs:[],sources:[],supported:true,
+ }:{status:'ok'}));
+ const {container}=render(<App/>);
+ fireEvent.change(screen.getByRole('textbox',{name:'Вопрос по документации'}),{target:{value:question}});
+ fireEvent.click(screen.getByRole('button',{name:'Отправить вопрос'}));
+ expect(container.querySelector('.question .katex annotation')?.textContent).toBe('a^2+b^2=c^2');
+ await screen.findByText('$x^2$');
+ expect(container.querySelectorAll('.model-answer .katex')).toHaveLength(2);
+ expect(container.querySelector('.model-answer .katex-display annotation')?.textContent).toBe('\\frac{a}{b}');
+ expect(vi.mocked(fetch).mock.calls.some(([url,options])=>url==='/api/chat/stream'&&JSON.parse(String(options?.body)).question===question)).toBe(true);
 });
 
 test('Markdown does not execute HTML or javascript URLs',()=>{
