@@ -2,6 +2,7 @@
 import React from 'react';
 import {beforeEach,afterEach,test,expect,vi} from 'vitest';
 import {act,render,screen,fireEvent,cleanup,waitFor} from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
 import {App,MarkdownAnswer} from './main';
 const response=(value:unknown,status=200)=>Promise.resolve({ok:status<400,status,json:async()=>value} as Response);
 const status={state:'idle',pages:5,chunks:12,last_success_at:null,schedule:{enabled:true,next_run_at:null}};
@@ -130,7 +131,9 @@ test('index status is shown only on the welcome screen',async()=>{
 test('settings use Bearer token and send a limited run; closing clears token',async()=>{
  vi.mocked(fetch).mockImplementation((url)=>response(String(url).includes('/index/status')?status:{status:'ok'}));
  render(<App/>);fireEvent.click(screen.getByRole('button',{name:'Настройки'}));
- fireEvent.change(screen.getByLabelText('Токен администратора'),{target:{value:'test-token'}});fireEvent.click(screen.getByRole('button',{name:'Войти'}));
+ const tokenField=screen.getByLabelText('Токен администратора');
+ expect(tokenField.hasAttribute('placeholder')).toBe(false);
+ await userEvent.type(tokenField,'test-token{Enter}');
  await screen.findByText('5 / 12');fireEvent.click(screen.getByRole('button',{name:'Проверить 5 страниц'}));
  await waitFor(()=>expect(fetch).toHaveBeenCalledWith('/api/index/run',expect.objectContaining({body:'{"max_pages":5}',headers:expect.objectContaining({Authorization:'Bearer test-token'})})));
  fireEvent.click(screen.getByRole('button',{name:'Закрыть настройки'}));fireEvent.click(screen.getByRole('button',{name:'Настройки'}));expect((screen.getByLabelText('Токен администратора') as HTMLInputElement).value).toBe('');

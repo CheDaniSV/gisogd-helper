@@ -3,6 +3,7 @@
 __pycache__/
 *.db
 *.db-*
+todo.md
 
 *.db.lock
 *.db.server.lock
