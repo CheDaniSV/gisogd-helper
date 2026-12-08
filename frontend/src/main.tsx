@@ -405,7 +405,7 @@ export function App(){
  useLayoutEffect(()=>{
   const page=document.documentElement;
   page.dataset.theme=theme;
-  const pageColor=getComputedStyle(page).getPropertyValue('--bg').trim();
+  const pageColor=getComputedStyle(page).getPropertyValue('--theme-bg').trim();
   const themeColor=document.querySelector<HTMLMetaElement>('meta[name="theme-color"]');
   if(themeColor&&pageColor)themeColor.content=pageColor;
   try{localStorage.setItem('gisogd-theme',theme)}catch{}
@@ -421,7 +421,16 @@ export function App(){
   const viewport=conversation.current;
   if(viewport)viewport.scrollTop=viewport.scrollHeight;
  },[active,scrollRequest]);
- useEffect(()=>{if(settings){dialog.current?.showModal()}else{adminEpoch.current++;dialog.current?.close();setToken('');setAdminSession('');setStatus(null);setAdminError('');setAdminBusy(false)}},[settings]);
+ useEffect(()=>{
+  const element=dialog.current;
+  if(settings){element?.showModal();return}
+  adminEpoch.current++;
+  if(element){
+   element.close();
+   element.removeAttribute('data-closing');
+  }
+  setToken('');setAdminSession('');setStatus(null);setAdminError('');setAdminBusy(false);
+ },[settings]);
  async function refresh(auth=adminSession,login=false){
   if(!auth)return;const epoch=adminEpoch.current;if(login)setAdminBusy(true);
   try{const data=await request('/api/index/status',{headers:{Authorization:`Bearer ${auth}`}});if(epoch!==adminEpoch.current)return;setStatus(data);setAdminError('');if(login)setAdminSession(auth)}
@@ -508,12 +517,33 @@ export function App(){
   finally{clearTimeout(timeout);setBusy(false);setPending(null)}
  }
  async function runIndex(max_pages?:number){setAdminBusy(true);setAdminError('');try{await request('/api/index/run',{method:'POST',headers:{Authorization:`Bearer ${adminSession}`,'Content-Type':'application/json'},body:JSON.stringify(max_pages?{max_pages}:{})});await refresh()}catch(e){setAdminError((e as Error).message)}finally{setAdminBusy(false)}}
+ function toggleSidebar(){
+  setCollapsed(value=>!value);
+  setFilter('');
+ }
+ function toggleTheme(){
+  document.documentElement.classList.add('theme-motion');
+  setTheme(value=>value==='dark'?'light':'dark');
+ }
+ function closeSettings(){
+  const element=dialog.current;
+  if(!element?.open||element.hasAttribute('data-closing'))return;
+  element.setAttribute('data-closing','');
+  const animations=element.getAnimations?.()??[];
+  if(!animations.length){setSettings(false);return}
+  void Promise.allSettled(animations.map(animation=>animation.finished)).then(()=>{
+   if(element.isConnected)setSettings(false);
+  });
+ }
  return <div className="app">
  {mobile&&<button className="scrim" aria-label="Закрыть меню" onClick={()=>setMobile(false)}/>}
  <aside className={'sidebar '+(mobile?'open ':'')+(collapsed?'collapsed':'')}>
   <div className="sidebar-header">
-   <a className="brand" href="#" aria-label="ГИСОГД — главный экран" title="ГИСОГД — главный экран" onClick={e=>{e.preventDefault();newChat()}}><span className="brand-icon"><Layers size={26}/></span><span className="sidebar-label">ГИСОГД<span className="brand-sub">ПОМОЩНИК</span></span></a>
-   <button className="icon-button sidebar-toggle" aria-label={collapsed?'Развернуть боковую панель':'Свернуть боковую панель'} title={collapsed?'Развернуть боковую панель':'Свернуть боковую панель'} aria-expanded={!collapsed} onClick={()=>{setCollapsed(v=>!v);setFilter('')}}>{collapsed?<PanelLeftOpen size={19}/>:<PanelLeftClose size={19}/>}</button>
+   <button type="button" className="brand-icon sidebar-toggle" aria-label={collapsed?'Развернуть боковую панель':'Свернуть боковую панель'} title={collapsed?'Развернуть боковую панель':'Свернуть боковую панель'} aria-expanded={!collapsed} onClick={toggleSidebar}>
+    <Layers className="sidebar-toggle-logo" size={18} aria-hidden="true"/>
+    {collapsed?<PanelLeftOpen className="sidebar-toggle-action" size={18} aria-hidden="true"/>:<PanelLeftClose className="sidebar-toggle-action" size={18} aria-hidden="true"/>}
+   </button>
+   <a className="brand" href="#" aria-label="ГИСОГД — главный экран" title="ГИСОГД — главный экран" onClick={e=>{e.preventDefault();newChat()}}><span className="brand-icon"><Layers size={26}/></span><span>ГИСОГД<span className="brand-sub">ПОМОЩНИК</span></span></a>
   </div>
   <button className="new-chat" aria-label="Новый чат" title="Новый чат" onClick={newChat}><Plus size={19}/><span className="sidebar-label">Новый чат</span></button>
   {chats.length>0&&<label className="history-search"><Search size={15}/><input aria-label="Поиск по чатам" placeholder="Найти чат" value={filter} onChange={e=>setFilter(e.target.value)}/></label>}
@@ -521,10 +551,11 @@ export function App(){
   <div className="sidebar-bottom">
    <a className="doc-link" aria-label="Руководство пользователя" title="Руководство пользователя" href="https://help.gemsdev.ru/user/" target="_blank" rel="noreferrer"><BookOpen size={18}/><span className="sidebar-label">Руководство пользователя<small>help.gemsdev.ru</small></span><ArrowUpRight className="sidebar-label" size={15}/></a>
    <div className="sidebar-controls">
-    <button className="settings-link theme-toggle" role="switch" aria-checked={theme==='dark'} aria-label="Тёмная тема" title={theme==='dark'?'Включить светлую тему':'Включить тёмную тему'} onClick={()=>setTheme(t=>t==='dark'?'light':'dark')}>{theme==='dark'?<Sun size={18}/>:<Moon size={18}/>}<span className="sidebar-label">{theme==='dark'?'Светлая тема':'Тёмная тема'}</span></button>
+    <button className="settings-link theme-toggle" role="switch" aria-checked={theme==='dark'} aria-label="Тёмная тема" title={theme==='dark'?'Включить светлую тему':'Включить тёмную тему'} onClick={toggleTheme}>{theme==='dark'?<Sun size={18}/>:<Moon size={18}/>}<span className="sidebar-label">{theme==='dark'?'Светлая тема':'Тёмная тема'}</span></button>
     <button className="settings-link" aria-label="Настройки" title="Настройки" onClick={()=>{setSettings(true);setMobile(false)}}><Settings size={18}/><span className="sidebar-label">Настройки</span></button>
    </div>
   </div>
+  <div className="sidebar-edge" aria-hidden="true" onClick={toggleSidebar}/>
  </aside>
  <main className={hasMessages ? "chat-started" : undefined}>
   <button className="icon-button mobile-menu floating-menu" aria-label="Открыть меню" onClick={()=>setMobile(true)}><Menu size={20}/></button>
@@ -545,7 +576,7 @@ export function App(){
    {attachmentError&&<p className="error" role="alert">{attachmentError}</p>}{(attachments.length>0||readingImage)&&<div className="attachment-preview">{thumbnails(attachments,true)}{readingImage&&<span className="attachment-thumbnail" role="status" aria-label="Загружаем скриншот"><ImageIcon size={16}/></span>}</div>}<form className="composer" onPaste={pasteAttachment} onSubmit={e=>{e.preventDefault();send()}}><QuestionInput ref={input} aria-label="Вопрос по документации" maxLength={4000} rows={2} value={draft} onChange={e=>setDraft(e.target.value)} onKeyDown={e=>{if(e.key==='Enter'&&!e.shiftKey&&!e.nativeEvent.isComposing){e.preventDefault();send()}}}/><div className="composer-actions"><input ref={fileInput} className="file-input" type="file" multiple accept="image/png,image/jpeg,image/webp" aria-label="Скриншот" onChange={e=>{void attach(Array.from(e.target.files??[]));e.target.value=''}}/><button type="button" className="attachment-button" aria-label="Прикрепить скриншот" title={readingImage?'Читаем файл…':'Прикрепить скриншот (или Ctrl+V в поле вопроса)'} disabled={busy||readingImage} onClick={()=>fileInput.current?.click()}>{readingImage?<RefreshCw size={19}/>:<Paperclip size={19}/>}</button><button className="send" aria-label="Отправить вопрос" disabled={!draft.trim()||busy||readingImage}><ArrowUp size={21}/></button></div></form>{storageError&&<p className="error" role="alert">История не сохранена: хранилище браузера заполнено.</p>}</div>
  </main>
  {viewedImage&&<ImageViewer image={viewedImage} onClose={()=>setViewedImage(null)}/>}
- <dialog ref={dialog} onCancel={()=>setSettings(false)} onClick={e=>{if(e.target===dialog.current)setSettings(false)}} aria-labelledby="settings-title"><div className="modal-header"><div><span className="eyebrow">ПАРАМЕТРЫ ПОМОЩНИКА</span><h2 id="settings-title">Настройки</h2></div><button className="icon-button" aria-label="Закрыть настройки" onClick={()=>setSettings(false)}><X size={21}/></button></div><div className="modal-content">
+ <dialog ref={dialog} className="settings-dialog" onCancel={event=>{event.preventDefault();closeSettings()}} onClick={event=>{if(event.target===event.currentTarget)closeSettings()}} aria-labelledby="settings-title"><div className="modal-header"><div><span className="eyebrow">ПАРАМЕТРЫ ПОМОЩНИКА</span><h2 id="settings-title">Настройки</h2></div><button className="icon-button" aria-label="Закрыть настройки" onClick={closeSettings}><X size={21}/></button></div><div className="modal-content">
  <section aria-labelledby="model-settings-title"><h3 id="model-settings-title">Модель</h3>
  <label className="field-label" htmlFor="model-effort">Уровень рассуждений</label>
  <select id="model-effort" className="effort-select" value={effort} onChange={e=>setEffort(e.target.value as Effort)}>

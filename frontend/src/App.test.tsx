@@ -73,11 +73,11 @@ test('theme toggle persists and no search is sent on startup',async()=>{
  await waitFor(()=>expect(fetch).toHaveBeenCalledTimes(1));
 });
 
-test('switching themes updates the browser color from the page background',async()=>{
+test('switching themes sets the browser color to the target background immediately',async()=>{
  const color=document.createElement('meta');
  color.name='theme-color';
  const colors=document.createElement('style');
- colors.textContent=':root{--bg:#ffffff}:root[data-theme=dark]{--bg:#14191f}';
+ colors.textContent=':root{--theme-bg:#ffffff;--bg:#808080}:root[data-theme=dark]{--theme-bg:#14191f}';
  document.head.append(color,colors);
  try{
   localStorage.setItem('gisogd-theme','dark');
@@ -303,7 +303,10 @@ test('admin details require login and a response arriving after close cannot unl
 
 test('compact sidebar persists and its controls remain accessible',async()=>{
  const view=render(<App/>);
- fireEvent.click(screen.getByRole('button',{name:'Свернуть боковую панель'}));
+ const toggle=screen.getByRole('button',{name:'Свернуть боковую панель'});
+ expect(toggle.classList.contains('brand-icon')).toBe(true);
+ fireEvent.click(toggle);
+ expect(screen.getByRole('button',{name:'Развернуть боковую панель'})).toBe(toggle);
  expect(localStorage.getItem('gisogd-sidebar-collapsed')).toBe('true');
  expect(screen.getByRole('complementary').classList.contains('collapsed')).toBe(true);
  view.unmount();render(<App/>);
@@ -313,8 +316,11 @@ test('compact sidebar persists and its controls remain accessible',async()=>{
  fireEvent.click(screen.getByRole('button',{name:'Настройки'}));
  expect(screen.getByRole('dialog')).toBeTruthy();
  fireEvent.click(screen.getByRole('button',{name:'Закрыть настройки'}));
- fireEvent.click(screen.getByRole('button',{name:'Развернуть боковую панель'}));
+ const edge=screen.getByRole('complementary').querySelector('.sidebar-edge')!;
+ fireEvent.click(edge);
  expect(localStorage.getItem('gisogd-sidebar-collapsed')).toBe('false');
+ fireEvent.click(edge);
+ expect(localStorage.getItem('gisogd-sidebar-collapsed')).toBe('true');
  await waitFor(()=>expect(fetch).toHaveBeenCalled());
 });
 
